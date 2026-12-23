@@ -1,7 +1,9 @@
 /* عامل الخدمة: يحفظ ملفات النظام ليعمل دون إنترنت بعد أول فتح.
    الاستراتيجية: الشبكة أولاً (لتصل التحديثات)، ثم النسخة المحفوظة عند انقطاع الاتصال. */
-const CACHE = "smart-exchange-v2";
-const FILES = ["./", "index.html", "style.css", "script.js", "engine.js", "xlsx-lite.js", "vendor/decimal.js", "manifest.webmanifest", "icon.svg"];
+const CACHE = "smart-exchange-v3";
+const FILES = ["./", "index.html", "style.css", "script.js", "engine.js", "xlsx-lite.js", "vendor/decimal.js", "manifest.webmanifest", "icon.svg",
+    "vendor/fonts/fonts.css", "vendor/fonts/tabler.woff2",
+    "vendor/fonts/readex-ar.woff2", "vendor/fonts/readex-la.woff2", "vendor/fonts/readex-lx.woff2"];
 self.addEventListener("install", function (e) {
     e.waitUntil(caches.open(CACHE).then(function (c) { return c.addAll(FILES); }).then(function () { return self.skipWaiting(); }));
 });
@@ -13,16 +15,6 @@ self.addEventListener("activate", function (e) {
 self.addEventListener("fetch", function (e) {
     const url = new URL(e.request.url);
     if (e.request.method !== "GET") return;
-    /* الخط (IBM Plex Sans Arabic) والأيقونات (Tabler): من الذاكرة أولاً ليعمل الموقع دون إنترنت */
-    if (/fonts\.googleapis\.com|fonts\.gstatic\.com|cdn\.jsdelivr\.net/.test(url.hostname)) {
-        e.respondWith(caches.match(e.request).then(function (hit) {
-            return hit || fetch(e.request).then(function (res) {
-                if (res && (res.ok || res.type === "opaque")) { const copy = res.clone(); caches.open(CACHE).then(function (c) { c.put(e.request, copy); }); }
-                return res;
-            });
-        }));
-        return;
-    }
     if (url.origin !== location.origin) return;
     e.respondWith(fetch(e.request).then(function (res) {
         if (res && res.ok) { const copy = res.clone(); caches.open(CACHE).then(function (c) { c.put(e.request, copy); }); }

@@ -176,6 +176,7 @@ await pa.click('[data-act="reset"]');
 await pa.selectOption("#exInCur", "TRY");
 await pa.selectOption("#exOutCur", "SYP");
 await pa.fill("#exInAmt", "1000");
+await pa.click("#exMore > summary");
 await pa.click('[data-cm="manual"]');
 await pa.fill("#exManual", "110");
 await pa.click('[data-act="save"]');
@@ -221,6 +222,77 @@ const dup = await pa.evaluate(async function (d) { try { await closeUpTo(d, fals
 check("منع الإقفال المكرر", dup !== "closed-again" && (await pa.evaluate(function () { return byType("close").length; })) === 1, dup);
 const editLocked = await pa.evaluate(function (id) { return isClosed(records.get(id).day); }, firstId);
 check("عمليات اليوم المقفل مقفلة للتعديل", editLocked);
+
+/* ---------- التكلفة والتسويات: تعديل يوم مقفل، معاينة، إعادة اعتماد ---------- */
+const costBefore = await pa.evaluate(function () { return { net: E.realized(sumDays(function () { return true; })).toFixed(), usd: ST.curs.USD.qty.toFixed(), closed: E.realized(closeOf(byType("close")[0].day).snapshot).toFixed() }; });
+await nav(pa, "costs");
+await pa.click('[data-cost="opening:SYP"]');
+await pa.fill("#ecRate", "100");
+await pa.click('.modal [data-modal="ok"]');
+check("تعديل التكلفة يتطلب سبباً", (await pa.textContent("#ecErr")).length > 0);
+await pa.fill("#ecReason", "تصحيح تكلفة الافتتاحي");
+await pa.click('.modal [data-modal="ok"]');
+await pa.waitForSelector(".modal:has-text('معاينة أثر التعديل')");
+const prevText = await pa.textContent(".modal");
+check("المعاينة تعرض القيمتين والأيام المقفلة المتأثرة", prevText.indexOf("القيمة السابقة") >= 0 && prevText.indexOf("مقفل") >= 0 && prevText.indexOf("العمليات المتأثرة") >= 0);
+await modalOk(pa);
+await pa.waitForFunction(function () { return staleCloses().length === 1; });
+const costAfter = await pa.evaluate(function () { return { net: E.realized(sumDays(function () { return true; })).toFixed(), usd: ST.curs.USD.qty.toFixed(), closed: E.realized(closeOf(byType("close")[0].day).snapshot).toFixed(), aud: byType("audit").filter(function (a) { return a.action === "cost" && a.impact && a.reason; }).length }; });
+check("تعديل تكلفة الافتتاحي يعيد حساب الأرباح دون تغيير الأرصدة ولا الإقفال المعتمد", costAfter.net !== costBefore.net && costAfter.usd === costBefore.usd && costAfter.closed === costBefore.closed && costAfter.aud === 1, JSON.stringify([costBefore, costAfter]));
+await nav(pa, "close");
+await pa.click('[data-act="reapprove"]');
+await pa.fill("#pbVal", "اعتماد بعد تصحيح التكلفة");
+await modalOk(pa);
+await pa.waitForFunction(function () { return staleCloses().length === 0; });
+check("إعادة الاعتماد تحفظ الإصدار السابق وسببه", await pa.evaluate(function (old) { const c = byType("close")[0], h = c.history[c.history.length - 1]; return E.realized(h.snapshot).toFixed() === old && h.note === "اعتماد بعد تصحيح التكلفة" && c.snapshot.count === 3; }, costBefore.closed));
+
+/* إضافة غير نقدية مع رسم، ثم تعديل المبلغ الإضافي، ثم حذفها */
+const cashEur = (await state(pa)).bal.EUR;
+await nav(pa, "cashbox");
+await pa.selectOption("#cbCur", "EUR");
+await pa.fill("#cbAmt", "500");
+await pa.fill("#cbTotal", "550");
+check("سعر الوحدة يُحسب من إجمالي التكلفة", (await pa.inputValue("#cbCost")) === "1.1");
+await pa.click('.reveal-toggle:has([data-reveal="cbNcBox"])');
+await pa.click('.reveal-toggle:has([data-reveal="cbExBox"])');
+await pa.fill("#cbXAmt", "25");
+await pa.fill("#cbReason", "إضافة دفترية");
+await pa.click('[data-act="cash-save"]');
+await modalOk(pa);
+await pa.waitForFunction(function () { return byType("cash").some(function (r) { return r.nonCash; }); });
+let nc = await pa.evaluate(function () { return { cash: E.cashOf(ST.curs.EUR).toFixed(), qty: ST.curs.EUR.qty.toFixed(), inc: ST.days[openDay()].income.toFixed(), id: byType("cash").find(function (r) { return r.nonCash; }).id }; });
+check("إضافة غير نقدية: النقد ثابت والدفتري يزيد والرسم دخل مستقل", nc.cash === cashEur && Number(nc.qty) === Number(cashEur) + 500 && nc.inc === "25", JSON.stringify(nc));
+await pa.click('[data-cost="cash:' + nc.id + '"]');
+await pa.fill("#ecXAmt", "40");
+await pa.fill("#ecReason", "تصحيح الرسم");
+await pa.click('.modal [data-modal="ok"]');
+await pa.waitForSelector(".modal:has-text('معاينة أثر التعديل')");
+await modalOk(pa);
+await pa.waitForFunction(function () { return ST.days[openDay()].income.eq(40); });
+check("تعديل المبلغ الإضافي لا يمس تكلفة الإضافة", await pa.evaluate(function (id) { return ST.results[id].bookDelta.eq(550); }, nc.id));
+const same = await pa.evaluate(function () {
+    const all = sumDays(function () { return true; }), want = fmt(E.realized(all), 2);
+    const t = ["pnl", "annual", "monthly"].map(function (k) { const r = buildReport(k, "", ""); return r.totals[5].t; });
+    return t.every(function (x) { return x === want; }) ? "" : want + " / " + t.join(",");
+});
+check("قبول 9: تطابق لوحة التحكم والتقارير", same === "", same);
+await pa.evaluate(async function (id) { const r = clone(records.get(id)); r.deleted = true; await commit([r]); render(); }, nc.id);
+
+/* تسوية تكلفة جديدة ثم حذفها */
+await nav(pa, "costs");
+await pa.click('[data-cost="new"]');
+await pa.selectOption("#ecCur", "EUR");
+await pa.fill("#ecRate", "1.2");
+await pa.fill("#ecReason", "تسوية");
+await pa.click('.modal [data-modal="ok"]');
+await pa.waitForSelector(".modal:has-text('معاينة أثر التسوية')");
+await modalOk(pa);
+await pa.waitForFunction(function () { return byType("costadj").length === 1; });
+check("تسوية التكلفة منفصلة عن الربح والمتاح للسحب", await pa.evaluate(function () { const d = ST.days[openDay()]; return ST.curs.EUR.book.div(ST.curs.EUR.qty).eq("1.2") && d.costAdj.gt(0) && E.realized(d).isZero() && E.withdrawable(d).isZero(); }));
+await pa.click("#main [data-del]");
+await pa.fill("#pbVal", "حذف التجربة");
+await modalOk(pa);
+await pa.waitForFunction(function () { return byType("costadj").length === 0; });
 
 /* ---------- الجرد ---------- */
 await nav(pa, "count");
@@ -268,7 +340,7 @@ check("سحب الأرباح يخفض الرصيد", (await state(pa)).bal.USD =
 
 /* ---------- التقارير ---------- */
 await nav(pa, "reports");
-for (const t of ["daily", "monthly", "pnl", "carried", "balances", "moves", "withdrawals", "counts", "countDiffs", "pairs", "annual"]) {
+for (const t of ["daily", "monthly", "pnl", "carried", "balances", "moves", "withdrawals", "counts", "countDiffs", "pairs", "annual", "costs"]) {
     await pa.selectOption("#rpType", t);
     await pa.waitForTimeout(30);
 }
@@ -468,7 +540,7 @@ for (const w of [320, 360]) {
     await nav(pa, "exchange");
     await pa.waitForSelector("#exClock");
     const clipped = await pa.evaluate(function () {
-        return Array.from(document.querySelectorAll(".meta3 input")).filter(function (el) { return el.scrollWidth > el.clientWidth + 1; }).map(function (el) { return el.value; });
+        return Array.from(document.querySelectorAll(".meta-chips span, .ex-side select")).filter(function (el) { return el.scrollWidth > el.clientWidth + 1; }).map(function (el) { return el.textContent; });
     });
     check("U01: لا قص في بيانات العملية عند " + w, clipped.length === 0, clipped.join(","));
 }
@@ -483,17 +555,20 @@ const overflow = await pa.evaluate(function () { return document.documentElement
 check("لا تمرير أفقي على الكمبيوتر", !overflow);
 await pa.setViewportSize({ width: 390, height: 844 });
 const wide = [];
-for (const sec of ["dashboard", "exchange", "rates", "cashbox", "log", "pnl", "close", "register", "withdraw", "count", "pcount", "reports", "settings", "more"]) {
+for (const sec of ["dashboard", "exchange", "rates", "cashbox", "log", "pnl", "close", "register", "withdraw", "costs", "count", "pcount", "reports", "settings", "more"]) {
     await nav(pa, sec);
     await pa.waitForTimeout(60);
     if (await pa.evaluate(function () { return document.documentElement.scrollWidth > window.innerWidth + 1; })) wide.push(sec);
 }
 check("لا تمرير أفقي على الجوال في كل الأقسام", !wide.length, wide.join(","));
 if (process.env.SHOTS) {
-    for (const sec of ["dashboard", "exchange", "log", "more", "close", "register", "count", "settings"]) {
+    for (const theme of ["dark", "light"]) {
+    if (theme === "light") await pa.click("#themeBtn");
+    for (const sec of ["dashboard", "exchange", "log", "more", "close", "register", "count", "settings", "cashbox", "costs", "pnl", "withdraw"]) {
         await nav(pa, sec);
         await pa.waitForTimeout(150);
-        await pa.screenshot({ path: process.env.SHOTS + "/m-" + sec + ".png", fullPage: true });
+        await pa.screenshot({ path: process.env.SHOTS + "/m-" + theme + "-" + sec + ".png", fullPage: true });
+    }
     }
     await pa.setViewportSize({ width: 1366, height: 900 });
     for (const sec of ["dashboard", "exchange", "more", "reports"]) {
@@ -503,6 +578,12 @@ if (process.env.SHOTS) {
     }
 }
 
+/* كل أيقونة مستخدمة موجودة في الخط المحلي (وإلا شغّل tools/build-fonts.py) */
+const root = new URL("..", import.meta.url), read = function (f) { return fs.readFileSync(new URL(f, root), "utf8"); };
+const iconCss = read("vendor/fonts/fonts.css"), icons = new Set();
+for (const m of (read("script.js") + read("index.html")).matchAll(/\bti-([a-z][a-z0-9-]*[a-z0-9])|icon: "([a-z0-9-]+)"/g)) icons.add(m[1] || m[2]);
+const missingIcons = Array.from(icons).filter(function (i) { return iconCss.indexOf(".ti-" + i + "::before") < 0; });
+check("كل الأيقونات متوفرة محلياً", icons.size > 30 && !missingIcons.length, missingIcons.join(","));
 check("لا أخطاء JavaScript أثناء الاختبار", errors.length === 0, errors.join(" | "));
 await browser.close();
 server.close();

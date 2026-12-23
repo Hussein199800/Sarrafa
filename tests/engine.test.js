@@ -241,5 +241,63 @@ check("تقريب الليرة لعدد صحيح", E.roundAmount(S, "SYP", "1395
     check("اليوم التالي", E.addDays("2026-12-31", 1) === "2027-01-01");
 }
 
+/* --- آلية الأرباح المعتمدة (23/12/2026): إضافات الرصيد، المبالغ الإضافية، تسويات التكلفة --- */
+{
+    const day = "2026-11-01";
+    const o = opening({ USD: { qty: "5000", unitCost: "1" }, EUR: { qty: "1000", unitCost: "0.9" }, SYP: { qty: "1000000", unitCost: new D(1).div(111).toFixed() } });
+    const add = { id: "ca1", type: "cash", kind: "add", cur: "EUR", amount: "500", unitCost: "1.1", day: day, at: "2026-11-01T08:00:00Z" };
+    const sell = ex("USD", "EUR", 1000, 900);
+    const run = function (list) { return E.replay(list, S); };
+    const book = function (st) { return Object.keys(st.curs).reduce(function (s, k) { return s.plus(st.curs[k].book); }, E.ZERO); };
+    /* الدفتري = الافتتاحي + المحقق + التسويات + الجرد + رأس المال (لا سحوبات أرباح هنا) */
+    const balanced = function (st) {
+        const d = E.emptyDay(""); Object.keys(st.days).forEach(function (k) { E.addDay(d, st.days[k]); });
+        return near(book(st), book(run([o])).plus(E.realized(d)).plus(E.adjustments(d)).plus(d.inventory).plus(d.capitalIn).plus(d.nonCashIn).minus(d.capitalOut));
+    };
+
+    const s0 = run([o, add]);
+    check("قبول 1: إضافة رصيد نقدي لا تنتج ربحاً", E.realized(s0.days[day]).isZero() && s0.days[day].capitalIn.eq(550));
+    check("قبول 3: مثال الوثيقة 1450 ÷ 1500 = 0.9666666667", s0.curs.EUR.book.div(s0.curs.EUR.qty).toFixed(10) === "0.9666666667");
+    const s1 = run([o, add, sell]);
+    check("قبول 4: الصرف بمتوسط ما قبل العملية", near(s1.results[sell.id].profit, new D(1000).minus(new D(900).times(1450).div(1500))));
+    check("التوازن مع إضافة نقدية", balanced(s1));
+
+    const nc = Object.assign({}, add, { nonCash: true });
+    const s2 = run([o, nc]);
+    check("قبول 2: الإضافة غير النقدية لا تزيد نقد الصندوق وتدخل المتوسط", E.cashOf(s2.curs.EUR).eq(1000) && s2.curs.EUR.qty.eq(1500) && s2.curs.EUR.book.eq(1450) && s2.days[day].capitalIn.isZero() && s2.days[day].nonCashIn.eq(550));
+    const big = ex("USD", "EUR", 1300, 1200);
+    check("لا يُصرف من الرصيد غير النقدي", E.newNegatives(s2, run([o, nc, big])).length === 1 && E.newNegatives(s0, run([o, add, big])).length === 0);
+    const zero = { id: "cz", type: "cash", kind: "zero", cur: "EUR", day: day, at: "2026-11-01T20:00:00Z" };
+    const sz = run([o, nc, zero]);
+    check("التصفير يصفّر النقد ويُبقي الرصيد الدفتري", E.cashOf(sz.curs.EUR).isZero() && sz.curs.EUR.qty.eq(500) && balanced(sz));
+    const rp = run([o, nc, Object.assign({}, zero, { kind: "replace", target: "1200" })]);
+    check("الاستبدال يقارن بالنقد الفعلي", E.cashOf(rp.curs.EUR).eq(1200) && rp.results.cz.delta.eq(200));
+
+    const fee = Object.assign({}, add, { extraAmt: "25", extraCur: "USD", extraClass: "income" });
+    const s3 = run([o, fee]);
+    check("المبلغ الإضافي (ربح/رسم) بند دخل مستقل", s3.days[day].income.eq(25) && s3.days[day].net.isZero() && s3.curs.USD.qty.eq(5025) && E.withdrawable(s3.days[day]).eq(25) && balanced(s3));
+    const cap = run([o, Object.assign({}, fee, { extraClass: "capital" })]);
+    check("المبلغ الإضافي (رأس مال) ليس ربحاً", E.realized(cap.days[day]).isZero() && cap.days[day].capitalIn.eq(575) && balanced(cap));
+    const ca = run([o, Object.assign({}, fee, { extraClass: "costadj" })]);
+    check("المبلغ الإضافي (تسوية تكلفة) يرفع التكلفة دون كمية أو ربح أو متاح للسحب", ca.curs.EUR.book.eq(1475) && ca.curs.EUR.qty.eq(1500) && ca.curs.USD.qty.eq(5000) && ca.days[day].costAdj.eq(25) && E.withdrawable(ca.days[day]).isZero() && balanced(ca));
+
+    const dear = run([o, Object.assign({}, add, { unitCost: "1.4" }), sell]);
+    check("قبول 5: تعديل تكلفة تاريخية يعيد حساب المتوسط والعمليات اللاحقة", near(dear.results[sell.id].profit, new D(1000).minus(new D(900).times(1600).div(1500))));
+
+    const adj = { id: "t1", type: "costadj", cur: "EUR", unitCost: "1", day: day, at: "" };
+    const s4 = run([o, sell, adj]);
+    check("تسوية بداية اليوم تسبق عملياته وتظهر مستقلة", near(s4.results[sell.id].profit, 100) && near(s4.days[day].costAdj, 100) && near(E.realized(s4.days[day]), 100) && balanced(s4));
+    const usdAdj = run([o, Object.assign({}, adj, { cur: "USD", unitCost: "2" })]);
+    check("لا تسوية لتكلفة الدولار", usdAdj.curs.USD.book.eq(5000) && usdAdj.days[day].costAdj.isZero());
+
+    /* قبول 8: إعادة احتساب يوم مقفل */
+    const snap = E.closeSnapshot(s1, day, S), snap2 = E.closeSnapshot(dear, day, S);
+    check("قبول 8: إعادة الاحتساب لا تضاعف الحركات أو الأرباح", snap.count === 1 && snap2.count === 1 && !E.snapshotDiffers(E.closeSnapshot(run([o, add, sell]), day, S), snap) && E.snapshotDiffers(snap, snap2));
+    const old = JSON.parse(JSON.stringify(snap)); delete old.income; delete old.costAdj;
+    check("ملخص إقفال قديم (بلا الحقول الجديدة) لا يُعد متغيراً", !E.snapshotDiffers(old, snap) && E.realized(old).eq(E.realized(snap)));
+    const costOnly = E.closeSnapshot(run([o, Object.assign({}, add, { unitCost: "1.4" })]), day, S);
+    check("تغيّر التكلفة وحدها في يوم مقفل يُكتشف", E.snapshotDiffers(E.closeSnapshot(s0, day, S), costOnly));
+}
+
 console.log("\n" + passed + " ناجح، " + failed + " فاشل");
 process.exit(failed ? 1 : 0);

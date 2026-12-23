@@ -1,0 +1,81 @@
+/* مولّد: Readex Pro (OFL) وأيقونات Tabler (MIT) المستخدمة فقط.
+   لإضافة أيقونة: شغّل tools/build-fonts.py. */
+@font-face { font-family: "Readex Pro"; font-weight: 160 700; font-display: swap; src: url("readex-ar.woff2") format("woff2"); unicode-range: U+0600-06FF,U+0750-077F,U+0870-088E,U+0890-0891,U+0897-08E1,U+08E3-08FF,U+200C-200E,U+2010-2011,U+204F,U+2E41,U+FB50-FDFF,U+FE70-FE74,U+FE76-FEFC; }
+@font-face { font-family: "Readex Pro"; font-weight: 160 700; font-display: swap; src: url("readex-la.woff2") format("woff2"); unicode-range: U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD; }
+@font-face { font-family: "Readex Pro"; font-weight: 160 700; font-display: swap; src: url("readex-lx.woff2") format("woff2"); unicode-range: U+0100-02BA,U+20A0-20AB,U+20AD-20C0,U+2113; }
+@font-face { font-family: "tabler-icons"; font-weight: 400; src: url("tabler.woff2") format("woff2"); }
+.ti { font-family: "tabler-icons" !important; font-style: normal; font-weight: normal !important; font-variant: normal; text-transform: none; line-height: 1; -webkit-font-smoothing: antialiased; }
+.ti-alert-circle::before { content: "\ea05"; }
+.ti-alert-triangle::before { content: "\ea06"; }
+.ti-arrow-back-up::before { content: "\eb77"; }
+.ti-arrow-down-left::before { content: "\ea13"; }
+.ti-arrow-right::before { content: "\ea1f"; }
+.ti-arrow-up-right::before { content: "\ea24"; }
+.ti-arrows-exchange::before { content: "\f1f4"; }
+.ti-badge::before { content: "\efc2"; }
+.ti-calendar::before { content: "\ea53"; }
+.ti-cancel::before { content: "\ff11"; }
+.ti-cash::before { content: "\ea55"; }
+.ti-cash-register::before { content: "\fee6"; }
+.ti-chart-bar::before { content: "\ea59"; }
+.ti-chart-candle::before { content: "\ea5a"; }
+.ti-check::before { content: "\ea5e"; }
+.ti-checkbox::before { content: "\eba6"; }
+.ti-chevron-down::before { content: "\ea5f"; }
+.ti-chevron-left::before { content: "\ea60"; }
+.ti-circle-check::before { content: "\ea67"; }
+.ti-click::before { content: "\ebbc"; }
+.ti-clipboard-check::before { content: "\ea6c"; }
+.ti-clock::before { content: "\ea70"; }
+.ti-cloud::before { content: "\ea76"; }
+.ti-cloud-check::before { content: "\f84d"; }
+.ti-cloud-off::before { content: "\ed3e"; }
+.ti-cloud-upload::before { content: "\ea75"; }
+.ti-code::before { content: "\ea77"; }
+.ti-coins::before { content: "\f65d"; }
+.ti-dashboard::before { content: "\ea87"; }
+.ti-decimal::before { content: "\fa26"; }
+.ti-device-floppy::before { content: "\eb62"; }
+.ti-device-mobile::before { content: "\ea8a"; }
+.ti-dots-circle-horizontal::before { content: "\ea91"; }
+.ti-edit::before { content: "\ea98"; }
+.ti-eraser::before { content: "\eb8b"; }
+.ti-exchange::before { content: "\ebe7"; }
+.ti-file::before { content: "\eaa4"; }
+.ti-fold::before { content: "\ed56"; }
+.ti-function::before { content: "\f225"; }
+.ti-hash::before { content: "\eabc"; }
+.ti-history::before { content: "\ebea"; }
+.ti-id::before { content: "\eac3"; }
+.ti-info-circle::before { content: "\eac5"; }
+.ti-key::before { content: "\eac7"; }
+.ti-label::before { content: "\ff38"; }
+.ti-layout-dashboard::before { content: "\f02c"; }
+.ti-list-details::before { content: "\ef40"; }
+.ti-loader-2::before { content: "\f226"; }
+.ti-lock::before { content: "\eae2"; }
+.ti-login-2::before { content: "\fc76"; }
+.ti-logout::before { content: "\eba8"; }
+.ti-moneybag::before { content: "\f506"; }
+.ti-moon::before { content: "\eaf8"; }
+.ti-notebook::before { content: "\eb96"; }
+.ti-number::before { content: "\f1fe"; }
+.ti-password::before { content: "\f4ca"; }
+.ti-plus::before { content: "\eb0b"; }
+.ti-printer::before { content: "\eb0e"; }
+.ti-radio::before { content: "\ef2d"; }
+.ti-replace::before { content: "\ebc7"; }
+.ti-report::before { content: "\eece"; }
+.ti-report-analytics::before { content: "\eecb"; }
+.ti-report-money::before { content: "\eecd"; }
+.ti-restore::before { content: "\fafd"; }
+.ti-scale::before { content: "\ebc2"; }
+.ti-settings::before { content: "\eb20"; }
+.ti-stack::before { content: "\eb2d"; }
+.ti-sun::before { content: "\eb30"; }
+.ti-table::before { content: "\eba1"; }
+.ti-trending-up::before { content: "\eb43"; }
+.ti-user::before { content: "\eb4d"; }
+.ti-user-shield::before { content: "\f7d0"; }
+.ti-wallet::before { content: "\eb75"; }
+.ti-x::before { content: "\eb55"; }

@@ -10,6 +10,11 @@
 
    عملة القياس المحاسبي: الدولار (settings.base = "USD").
    لكل عملة: الكمية qty والقيمة الدفترية book (بالدولار) ← متوسط التكلفة = book / qty.
+   nonCash: جزء من الكمية أضيف «دون نقد» (رصيد دفتري). النقد الفعلي = qty − nonCash،
+   وهو وحده المتاح للصرف والسحب والجرد.
+
+   بنود النتيجة منفصلة: net (صرافة) + income (رسوم/مبالغ إضافية) = الربح المحقق.
+   valuation وcostAdj تسويات تكلفة: لا تدخل في الربح ولا في المتاح للسحب.
    ========================================================= */
 (function (root, factory) {
     if (typeof module === "object" && module.exports) module.exports = factory(require("./vendor/decimal.js"));
@@ -152,7 +157,7 @@
 
     /* ---------- إعادة تشغيل الدفتر ---------- */
 
-    const LEDGER_TYPES = { opening: 1, exchange: 1, cash: 1, withdrawal: 1, count: 1 };
+    const LEDGER_TYPES = { opening: 1, exchange: 1, cash: 1, withdrawal: 1, count: 1, costadj: 1 };
 
     function sortLedger(a, b) {
         const ao = a.type === "opening" ? 0 : 1, bo = b.type === "opening" ? 0 : 1;
@@ -163,13 +168,28 @@
         return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
     }
 
+    const DAY_SUMS = ["profit", "loss", "net", "valuation", "inventory", "withdrawals", "capitalIn", "capitalOut", "sypEquivalent", "income", "costAdj", "nonCashIn"];
     function emptyDay(day) {
         return {
             day: day, count: 0, profit: ZERO, loss: ZERO, net: ZERO, valuation: ZERO,
             inventory: ZERO, withdrawals: ZERO, withdrawalCount: 0, capitalIn: ZERO, capitalOut: ZERO,
-            cashCount: 0, pairs: {}, curCount: {}, sypEquivalent: ZERO
+            cashCount: 0, pairs: {}, curCount: {}, sypEquivalent: ZERO,
+            income: ZERO, costAdj: ZERO, nonCashIn: ZERO
         };
     }
+    /* جمع نتيجة يوم a على المجموع t */
+    function addDay(t, a) {
+        DAY_SUMS.forEach(function (f) { t[f] = t[f].plus(a[f]); });
+        t.count += a.count; t.withdrawalCount += a.withdrawalCount; t.cashCount += a.cashCount;
+        Object.keys(a.pairs).forEach(function (p) { t.pairs[p] = (t.pairs[p] || 0) + a.pairs[p]; });
+        Object.keys(a.curCount).forEach(function (p) { t.curCount[p] = (t.curCount[p] || 0) + a.curCount[p]; });
+        return t;
+    }
+    /* تقبل نتيجة يوم أو ملخص إقفال محفوظاً (القديم بلا income) */
+    function realized(t) { return dec(t.net).plus(dec(t.income)); }
+    function adjustments(t) { return dec(t.valuation).plus(dec(t.costAdj)); }
+    function withdrawable(t) { return realized(t).plus(dec(t.inventory)).minus(dec(t.withdrawals)); }
+    function cashOf(c) { return c ? c.qty.minus(c.nonCash || ZERO) : ZERO; }
 
     function opRefs(record, fallback) {
         const out = {};
@@ -184,7 +204,7 @@
         const currentRefs = refRates(settings);
         const curs = {};
         function ensure(code) {
-            if (!curs[code]) curs[code] = { qty: ZERO, book: ZERO, lastAvg: null, lastAt: null, lastMove: null };
+            if (!curs[code]) curs[code] = { qty: ZERO, book: ZERO, nonCash: ZERO, lastAvg: null, lastAt: null, lastMove: null };
             return curs[code];
         }
         (settings.currencies || []).forEach(function (c) { ensure(c.code); });
@@ -202,16 +222,16 @@
         }
         function snapshot() {
             const s = {};
-            Object.keys(curs).forEach(function (k) { s[k] = { qty: curs[k].qty, book: curs[k].book }; });
+            Object.keys(curs).forEach(function (k) { s[k] = { qty: curs[k].qty, book: curs[k].book, nonCash: curs[k].nonCash }; });
             return s;
         }
         function agg(day) { return days[day] || (days[day] = emptyDay(day)); }
-        function move(r, code, before, delta, kind, reason, bookDelta) {
+        function move(r, code, before, delta, kind, reason, bookDelta, nonCashDelta) {
             const c = ensure(code);
-            c.lastAt = r.at; c.lastMove = kind;
+            c.lastAt = r.at || c.lastAt; c.lastMove = kind;
             moves.push({
                 id: r.id, type: r.type, kind: kind, day: r.day, at: r.at, cur: code,
-                before: before, delta: delta, after: c.qty, reason: reason || "", bookDelta: bookDelta, no: r.no || ""
+                before: before, delta: delta, after: cashOf(c), reason: reason || "", bookDelta: bookDelta, nonCashDelta: nonCashDelta || ZERO, no: r.no || ""
             });
         }
         /* إخراج كمية بتكلفتها الدفترية (المتوسط المرجح) */
@@ -225,7 +245,7 @@
             c.qty = c.qty.minus(q);
             c.book = c.book.minus(cost);
             if (c.qty.isZero()) c.book = ZERO;
-            if (c.qty.lt(0)) negatives.push({ id: r.id, no: r.no || "", day: r.day, cur: code, qty: c.qty });
+            if (cashOf(c).lt(0)) negatives.push({ id: r.id, no: r.no || "", day: r.day, cur: code, qty: cashOf(c) });
             return cost;
         }
         function addQty(code, q, valueUSD) {
@@ -235,6 +255,14 @@
             if (code === base) c.book = c.qty;
             if (c.qty.gt(0)) c.lastAvg = c.book.div(c.qty);
             if (c.qty.isZero()) c.book = ZERO;
+        }
+        /* تعديل القيمة الدفترية دون كمية؛ يعيد الأثر الفعلي (صفر للدولار أو لرصيد غير موجب) */
+        function adjustBook(code, valueUSD) {
+            const c = ensure(code);
+            if (code === base || !c.qty.gt(0)) return ZERO;
+            c.book = c.book.plus(valueUSD);
+            c.lastAvg = c.book.div(c.qty);
+            return valueUSD;
         }
 
         const ledger = records.filter(function (r) { return r && !r.deleted && LEDGER_TYPES[r.type]; }).sort(sortLedger);
@@ -264,7 +292,7 @@
             if (r.type === "exchange") {
                 const inA = dec(r.inAmt), outA = dec(r.outAmt);
                 const unitOut = unitOf(r.outCur, refs);
-                const outBefore = ensure(r.outCur).qty, inBefore = ensure(r.inCur).qty;
+                const outBefore = cashOf(ensure(r.outCur)), inBefore = cashOf(ensure(r.inCur));
                 const bookCost = removeQty(r, r.outCur, outA, refs);
                 const manual = r.costMethod === "manual" ? parse(r.manualUnitCost) : null;
                 const effCost = manual && manual.gte(0) ? (r.outCur === base ? outA : outA.times(manual)) : bookCost;
@@ -291,7 +319,7 @@
                     profit: profit, valuation: valuation, bookCost: bookCost, effCost: effCost, valueIn: valueIn,
                     unitCostOut: unitOut, manualUnitCost: manual, margin: margin, sypRate: sypRate,
                     profitDisplay: sypRate ? profit.times(sypRate) : null,
-                    outAfter: ensure(r.outCur).qty, inAfter: ensure(r.inCur).qty
+                    outAfter: cashOf(ensure(r.outCur)), inAfter: cashOf(ensure(r.inCur))
                 };
 
                 a.count++;
@@ -308,38 +336,75 @@
             }
 
             if (r.type === "cash") {
-                const code = r.cur, c = ensure(code), before = c.qty;
+                const code = r.cur, c = ensure(code), before = cashOf(c);
                 let delta;
-                if (r.kind === "zero") delta = c.qty.neg();
-                else if (r.kind === "replace") delta = dec(r.target).minus(c.qty);
+                if (r.kind === "zero") delta = before.neg();
+                else if (r.kind === "replace") delta = dec(r.target).minus(before);
                 else if (r.kind === "withdraw") delta = dec(r.amount).neg();
                 else delta = dec(r.amount);
+                const nonCash = r.nonCash === true && (r.kind || "add") === "add";
                 let bookDelta = ZERO;
                 if (delta.gt(0)) {
                     const given = parse(r.unitCost);
                     const unit = code === base ? ONE : (given && given.gt(0) ? given : unitOf(code, refs));
                     bookDelta = delta.times(unit);
                     addQty(code, delta, bookDelta);
-                    a.capitalIn = a.capitalIn.plus(bookDelta);
+                    if (nonCash) { c.nonCash = c.nonCash.plus(delta); a.nonCashIn = a.nonCashIn.plus(bookDelta); }
+                    else a.capitalIn = a.capitalIn.plus(bookDelta);
                 } else if (delta.lt(0)) {
                     bookDelta = removeQty(r, code, delta.neg(), refs).neg();
                     a.capitalOut = a.capitalOut.plus(bookDelta.neg());
                 }
                 a.cashCount++;
-                move(r, code, before, delta, "cash-" + (r.kind || "add"), r.reason, bookDelta);
-                results[r.id] = { delta: delta, bookDelta: bookDelta, before: before, after: c.qty };
+                move(r, code, before, nonCash ? ZERO : delta, nonCash ? "cash-noncash" : "cash-" + (r.kind || "add"), r.reason, bookDelta, nonCash ? delta : ZERO);
+                const res = { delta: delta, bookDelta: bookDelta, before: before, after: cashOf(c), nonCash: nonCash, extraUSD: ZERO, extraClass: "" };
+                results[r.id] = res;
+                /* المبلغ الإضافي: income دخل محقق | capital رأس مال | costadj تسوية تكلفة (بلا كمية) */
+                const ex = (r.kind || "add") === "add" ? parse(r.extraAmt) : null;
+                if (ex && ex.gt(0)) {
+                    const xc = r.extraCur || code, xu = parse(r.extraUnitCost);
+                    const value = ex.times(xc === base ? ONE : (xu && xu.gt(0) ? xu : unitOf(xc, refs)));
+                    res.extraClass = r.extraClass; res.extraUSD = value;
+                    if (r.extraClass === "costadj") {
+                        const b0 = cashOf(c);
+                        res.extraUSD = adjustBook(code, value);
+                        a.costAdj = a.costAdj.plus(res.extraUSD);
+                        move(r, code, b0, ZERO, "extra-costadj", r.reason, res.extraUSD);
+                    } else {
+                        const x = ensure(xc), b0 = cashOf(x);
+                        addQty(xc, ex, value);
+                        if (nonCash) x.nonCash = x.nonCash.plus(ex);
+                        if (r.extraClass === "income") {
+                            a.income = a.income.plus(value);
+                            if (refs[display]) a.sypEquivalent = a.sypEquivalent.plus(value.times(refs[display]));
+                        } else if (nonCash) a.nonCashIn = a.nonCashIn.plus(value);
+                        else a.capitalIn = a.capitalIn.plus(value);
+                        move(r, xc, b0, nonCash ? ZERO : ex, r.extraClass === "income" ? "extra-income" : "extra-capital", r.reason, value, nonCash ? ex : ZERO);
+                    }
+                }
+                return;
+            }
+
+            /* تسوية تكلفة: تضبط متوسط التكلفة على قيمة محددة ابتداءً من موضعها، دون نقد أو كمية */
+            if (r.type === "costadj") {
+                const c = ensure(r.cur), before = cashOf(c), target = parse(r.unitCost);
+                const avgBefore = c.qty.gt(0) ? c.book.div(c.qty) : null;
+                const eff = target && target.gt(0) ? adjustBook(r.cur, c.qty.times(target).minus(c.book)) : ZERO;
+                a.costAdj = a.costAdj.plus(eff);
+                move(r, r.cur, before, ZERO, "cost-adjust", r.reason, eff);
+                results[r.id] = { bookDelta: eff, avgBefore: avgBefore };
                 return;
             }
 
             if (r.type === "withdrawal") {
-                const code = r.cur, c = ensure(code), before = c.qty;
+                const code = r.cur, c = ensure(code), before = cashOf(c);
                 const q = dec(r.amount);
                 const bookCost = removeQty(r, code, q, refs);
                 const usd = parse(r.usdValue) || (code === base ? q : (parse(r.rate) && parse(r.rate).gt(0) ? q.div(parse(r.rate)) : bookCost));
                 a.withdrawals = a.withdrawals.plus(usd);
                 a.withdrawalCount++;
                 move(r, code, before, q.neg(), "profit-withdrawal", r.note || "سحب أرباح", bookCost.neg());
-                results[r.id] = { usd: usd, bookCost: bookCost, before: before, after: c.qty };
+                results[r.id] = { usd: usd, bookCost: bookCost, before: before, after: cashOf(c) };
                 return;
             }
 
@@ -351,7 +416,7 @@
                     const atRef = ref && ref.gt(0) ? diff.div(ref) : ZERO;
                     let bookDelta = ZERO;
                     if (r.settled && !diff.isZero()) {
-                        const before = ensure(l.cur).qty;
+                        const before = cashOf(ensure(l.cur));
                         if (diff.gt(0)) {
                             bookDelta = diff.times(unitOf(l.cur, refs));
                             addQty(l.cur, diff, bookDelta);
@@ -394,14 +459,16 @@
         Object.keys(bal).forEach(function (k) {
             const q = bal[k].qty, b = bal[k].book;
             balances[k] = { qty: q.toFixed(), book: b.toFixed(), avg: q.gt(0) ? b.div(q).toFixed() : "" };
+            if (bal[k].nonCash.gt(0)) balances[k].nonCash = bal[k].nonCash.toFixed();
         });
         return {
             day: day, count: a.count,
             profit: a.profit.toFixed(), loss: a.loss.toFixed(), net: a.net.toFixed(),
             valuation: a.valuation.toFixed(), inventory: a.inventory.toFixed(),
+            income: a.income.toFixed(), costAdj: a.costAdj.toFixed(),
             withdrawals: a.withdrawals.toFixed(),
             displayRate: rate ? rate.toFixed() : "",
-            netDisplay: rate ? a.net.times(rate).toFixed() : "",
+            netDisplay: rate ? realized(a).times(rate).toFixed() : "",
             balances: balances
         };
     }
@@ -411,12 +478,13 @@
         if (!saved || !fresh) return true;
         const fix = function (v) { return dec(v).toDecimalPlaces(6).toFixed(); };
         if (Number(saved.count) !== Number(fresh.count)) return true;
-        const fields = ["profit", "loss", "net", "valuation", "inventory", "withdrawals"];
+        const fields = ["profit", "loss", "net", "valuation", "inventory", "withdrawals", "income", "costAdj"];
         for (let i = 0; i < fields.length; i++) if (fix(saved[fields[i]]) !== fix(fresh[fields[i]])) return true;
         const keys = Object.keys(Object.assign({}, saved.balances || {}, fresh.balances || {}));
         for (let i = 0; i < keys.length; i++) {
             const s = (saved.balances || {})[keys[i]] || {}, f = (fresh.balances || {})[keys[i]] || {};
-            if (fix(s.qty || 0) !== fix(f.qty || 0)) return true;
+            if (fix(s.qty || 0) !== fix(f.qty || 0) || fix(s.nonCash || 0) !== fix(f.nonCash || 0)) return true;
+            if (fix(s.book || 0) !== fix(f.book || 0)) return true; /* تغيّر متوسط التكلفة */
         }
         return false;
     }
@@ -466,6 +534,7 @@
         refRates: refRates, refRatesToStrings: refRatesToStrings,
         dayOf: dayOf, clockOf: clockOf, addDays: addDays,
         replay: replay, sortLedger: sortLedger, balancesAt: balancesAt, closeSnapshot: closeSnapshot,
-        snapshotDiffers: snapshotDiffers, newNegatives: newNegatives, unrealized: unrealized, emptyDay: emptyDay
+        snapshotDiffers: snapshotDiffers, newNegatives: newNegatives, unrealized: unrealized, emptyDay: emptyDay,
+        addDay: addDay, realized: realized, adjustments: adjustments, withdrawable: withdrawable, cashOf: cashOf
     };
 });
