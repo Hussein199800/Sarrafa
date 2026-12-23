@@ -73,9 +73,10 @@ async function newPhone(name) {
     await page.goto(BASE);
     return { context: context, page: page };
 }
-async function login(page) {
+const NEW_PASS = "Halab-2026";
+async function login(page, pass) {
     await page.fill("#loginUser", "admin");
-    await page.fill("#loginPass", "1234");
+    await page.fill("#loginPass", pass || "1234");
     await page.click("#loginForm button[type=submit]");
     await page.waitForSelector("#app:not(.hidden)");
 }
@@ -105,7 +106,8 @@ check("تظهر شاشة الدخول", true);
 await pa.fill("#loginUser", "admin");
 await pa.fill("#loginPass", "0000");
 await pa.click("#loginForm button[type=submit]");
-check("كلمة مرور خاطئة تُرفض", (await pa.textContent("#loginError")).length > 0);
+await pa.waitForFunction(function () { return document.querySelector("#loginError").textContent.length > 0; });
+check("كلمة مرور خاطئة تُرفض", true);
 await login(pa);
 await pa.waitForSelector(".setup");
 check("يظهر معالج الإعداد الافتتاحي عند أول تشغيل", true);
@@ -130,6 +132,16 @@ check("إجمالي الصندوق الافتتاحي يُحسب", total.indexOf
 await pa.click('[data-act="s-save"]');
 await modalOk(pa);
 await pa.waitForSelector(".cur-card");
+/* كلمة المرور الافتراضية: تغيير إلزامي، بلا تخطٍّ */
+await pa.waitForSelector("#pwNew");
+await pa.keyboard.press("Escape");
+await pa.fill("#pwNew", "1234"); await pa.fill("#pwNew2", "1234");
+await modalOk(pa);
+check("11: 1234 مرفوضة والنافذة لا تُغلق دون تغيير", (await pa.textContent("#pwErr")).length > 0 && !!(await pa.$("#pwNew")));
+await pa.fill("#pwNew", NEW_PASS); await pa.fill("#pwNew2", NEW_PASS);
+await modalOk(pa);
+await pa.waitForFunction(function () { return me && me.hash.indexOf("pbkdf2$") === 0 && !document.querySelector(".modal"); });
+check("11: كلمة المرور الجديدة محفوظة بتجزئة قوية والجلسة مستمرة", true);
 let st = await state(pa);
 check("حُفظت الأرصدة الافتتاحية", st.bal.SYP === "1000000" && st.bal.USD === "5000" && st.bal.EUR === "2000", JSON.stringify(st.bal));
 
@@ -164,6 +176,21 @@ await pa.fill("#exInAmt", "11200");
 check("الناتج 100 دولار", (await pa.inputValue("#exOutAmt")) === "100");
 await pa.press("#exInAmt", "Enter");
 await pa.waitForFunction(function () { return byType("exchange").length === 2; });
+
+/* فحص السعر: ممنوع عند خطأ شبه مؤكد، والفاصلة العشرية تُفهم */
+await pa.fill("#exInAmt", "1000");
+await pa.fill("#exRate", "11,2");
+await pa.click('[data-act="save"]');
+await pa.waitForTimeout(150);
+check("7: سعر بعيد جداً عن المرجع مرفوض", (await pa.textContent("#exErr")).indexOf("السعر المرجعي") >= 0 && (await state(pa)).ops === 2, await pa.textContent("#exErr"));
+await pa.fill("#exInAmt", "11200,");
+await pa.fill("#exRate", "112,5");
+check("1: 112,5 تُقرأ 112.5", (await pa.inputValue("#exOutAmt")) === "99.56", await pa.inputValue("#exOutAmt"));
+await pa.click(".page-title h2");
+check("1: الحقل يعرض الرقم كما فُهم", (await pa.inputValue("#exRate")) === "112.5", await pa.inputValue("#exRate"));
+await pa.fill("#exInAmt", "1,23,4"); await pa.click(".page-title h2");
+check("1: الرقم الملتبس يُعلَّم خطأً برسالة", (await pa.getAttribute("#exInAmt", "class")).indexOf("invalid") >= 0 && (await pa.textContent("#toasts")).indexOf("غير واضح") >= 0);
+await pa.fill("#exRate", "112");
 
 /* تجاوز الرصيد */
 await pa.fill("#exInAmt", "1000000");
@@ -387,6 +414,13 @@ await pb.waitForSelector(".setup");
 await pb.click('[data-act="s-sync"]');
 await pb.click('[data-sync="enable"]');
 await pb.waitForFunction(function () { return hasOpening() && byType("exchange").length === 3; }, null, { timeout: 8000 });
+/* كلمة المرور تغيّرت على الجوال الأول ← الثاني يطلب الدخول بالجديدة */
+await pb.waitForSelector("#loginScreen:not(.hidden)");
+await pb.fill("#loginUser", "admin"); await pb.fill("#loginPass", "1234");
+await pb.click("#loginForm button[type=submit]");
+await pb.waitForFunction(function () { return document.querySelector("#loginError").textContent.length > 0; });
+check("11: كلمة المرور القديمة مرفوضة على الجوال الثاني بعد المزامنة", true);
+await login(pb, NEW_PASS);
 const sb = await state(pb), sa = await state(pa);
 check("الجوال الثاني (admin نفسه) استلم كل البيانات", JSON.stringify(sa.bal) === JSON.stringify(sb.bal), JSON.stringify(sb.bal));
 

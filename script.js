@@ -12,7 +12,7 @@
 
 const E = window.SXEngine;
 const D = E.Decimal;
-const APP_VERSION = "1.1.0";
+const APP_VERSION = "1.2.0";
 const DB_NAME = "smart_exchange";
 const DB_VERSION = 1;
 const BACKUP_FORMAT = "smart-exchange-backup";
@@ -34,43 +34,7 @@ function clone(o) { return JSON.parse(JSON.stringify(o)); }
 function UserError(msg) { this.message = msg; this.user = true; }
 UserError.prototype = Object.create(Error.prototype);
 
-/* SHA-256 (بلا مكتبات؛ يعمل حتى على http داخل شبكة المحل) */
-function sha256(text) {
-    const K = [0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5, 0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174, 0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da, 0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967, 0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85, 0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070, 0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3, 0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2];
-    const bytes = new TextEncoder().encode(text);
-    const len = bytes.length;
-    const words = new Uint32Array(((len + 9 + 63) >> 6) << 4);
-    for (let i = 0; i < len; i++) words[i >> 2] |= bytes[i] << (24 - (i % 4) * 8);
-    words[len >> 2] |= 0x80 << (24 - (len % 4) * 8);
-    words[words.length - 1] = len * 8;
-    const H = [0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19];
-    const W = new Uint32Array(64);
-    const rot = function (x, n) { return (x >>> n) | (x << (32 - n)); };
-    for (let j = 0; j < words.length; j += 16) {
-        for (let t = 0; t < 64; t++) {
-            if (t < 16) W[t] = words[j + t];
-            else {
-                const s0 = rot(W[t - 15], 7) ^ rot(W[t - 15], 18) ^ (W[t - 15] >>> 3);
-                const s1 = rot(W[t - 2], 17) ^ rot(W[t - 2], 19) ^ (W[t - 2] >>> 10);
-                W[t] = (W[t - 16] + s0 + W[t - 7] + s1) | 0;
-            }
-        }
-        let a = H[0], b = H[1], c = H[2], d = H[3], e = H[4], f = H[5], g = H[6], h = H[7];
-        for (let t = 0; t < 64; t++) {
-            const S1 = rot(e, 6) ^ rot(e, 11) ^ rot(e, 25);
-            const ch = (e & f) ^ (~e & g);
-            const t1 = (h + S1 + ch + K[t] + W[t]) | 0;
-            const S0 = rot(a, 2) ^ rot(a, 13) ^ rot(a, 22);
-            const mj = (a & b) ^ (a & c) ^ (b & c);
-            const t2 = (S0 + mj) | 0;
-            h = g; g = f; f = e; e = (d + t1) | 0; d = c; c = b; b = a; a = (t1 + t2) | 0;
-        }
-        H[0] = (H[0] + a) | 0; H[1] = (H[1] + b) | 0; H[2] = (H[2] + c) | 0; H[3] = (H[3] + d) | 0;
-        H[4] = (H[4] + e) | 0; H[5] = (H[5] + f) | 0; H[6] = (H[6] + g) | 0; H[7] = (H[7] + h) | 0;
-    }
-    return H.map(function (x) { return (x >>> 0).toString(16).padStart(8, "0"); }).join("");
-}
-function passHash(userId, password) { return sha256("sx:" + userId + ":" + password); }
+const sha256 = window.SXAuth.sha256; /* auth.js */
 
 /* ---------- تنسيق الأرقام ---------- */
 function group(s) {
@@ -119,6 +83,55 @@ function monthName(ym) {
     const names = ["كانون الثاني", "شباط", "آذار", "نيسان", "أيار", "حزيران", "تموز", "آب", "أيلول", "تشرين الأول", "تشرين الثاني", "كانون الأول"];
     const p = ym.split("-");
     return names[Number(p[1]) - 1] + " " + p[0];
+}
+
+/* حقول الأرقام: عند الخروج من الحقل يُكتب الرقم كما فهمه النظام (35,5 ← 35.5)،
+   وإن كان ملتبساً تظهر رسالة واضحة بدل تخمينه. */
+document.addEventListener("focusout", function (e) {
+    const el = e.target;
+    if (!el || !el.classList || !el.classList.contains("num-in") || el.readOnly) return;
+    const v = el.value.trim(); if (!v) return;
+    const p = E.parse(v);
+    el.classList.toggle("invalid", !p);
+    if (!p) { toast("الرقم «" + esc(v) + "» غير واضح. اكتب الكسور بنقطة أو فاصلة واحدة، مثل 35.5", "bad", 6000); return; }
+    if (/[,،٬٫\s]/.test(v)) el.value = p.toFixed();
+});
+
+/* ---------- فحص الأسعار والتكاليف قبل الحفظ (الحساب في engine.js) ---------- */
+function pctText(p) { return (p.gt(0) ? "أعلى" : "أقل") + " بـ " + fmt(p.abs(), p.abs().lt(10) ? 1 : 0) + "%"; }
+function rateIssueText(c, label) {
+    return "السعر " + pctText(c.pct) + " من " + (label || "السعر المرجعي") + " (" + fmtTrim(c.reference, 4) + ")" + (c.inverted ? "، ويبدو أنه مكتوب بالمقلوب" : "") + ".";
+}
+function rateIssuesHTML(list, s) {
+    const seen = {};
+    const items = list.filter(function (w) {
+        if (w.kind !== "arbitrage") return true;
+        const k = w.path.slice(0, 3).sort().join(); if (seen[k]) return false; seen[k] = 1; return true;
+    }).map(function (w) {
+        if (w.kind === "jump") return "<li><b class=\"ltr\">" + esc(w.pair) + "</b>: " + pctText(w.pct) + " من السعر المحفوظ (" + fmtTrim(w.reference, 4) + ")" + (w.inverted ? "، ويبدو مقلوباً" : "") + ".</li>";
+        if (w.kind === "triangle") return "<li><b class=\"ltr\">" + esc(w.pair) + "</b>: لا يتفق مع سعري العملتين مقابل الدولار؛ المتوقع نحو <b class=\"num\">" + fmtTrim(w.reference, 4) + "</b> والمكتوب وسطياً <b class=\"num\">" + fmtTrim(w.rate, 4) + "</b>.</li>";
+        return "<li>يستطيع الزبون أن يربح نحو " + fmt(w.pct, 1) + "% بالتبديل دائرياً: <span class=\"ltr\">" + w.path.map(esc).join(" → ") + "</span>.</li>";
+    });
+    return '<ul class="issues">' + items.join("") + "</ul>";
+}
+/* يعيد true إن كانت الأسعار سليمة أو أكّدها المستخدم */
+async function confirmRates(s, rates, prev) {
+    const c = E.checkRates(s, rates, prev);
+    if (c.errors.length) { toast("سعر الشراء يجب أن يكون أقل من سعر البيع في: " + c.errors.map(function (x) { return esc(x.pair); }).join("، "), "bad", 7000); return false; }
+    if (!c.warnings.length) return true;
+    return confirmBox("راجع الأسعار قبل الحفظ", "<p>وجدنا فروقاً كبيرة:</p>" + rateIssuesHTML(c.warnings, s), "الأسعار صحيحة، احفظ");
+}
+/* تكلفة بعيدة عن السعر المرجعي: نص تنبيه أو "" (التكلفة التاريخية قد تختلف فعلاً، لذلك تأكيد لا منع) */
+function costIssueHTML(s, code, unitCost, refs) {
+    const c = E.checkUnitCost(s, code, unitCost, refs);
+    if (c.level !== "block") return "";
+    const p = E.pairOf(s, s.base, code), usdBase = p.base === s.base, info = E.curInfo(s, code);
+    const show = function (u) { return fmtTrim(usdBase ? E.ONE.div(u) : u, 4); };
+    return '<div class="alert warn" style="margin-top:8px"><b>' + esc(info ? info.name : code) + "</b>: التكلفة <b class=\"num\">" + show(E.dec(unitCost)) + "</b> بعيدة جداً عن السعر المرجعي <b class=\"num\">" + show(c.reference) + "</b>" + (c.inverted ? "، ويبدو أنها مكتوبة بالمقلوب" : "") + ".</div>";
+}
+async function confirmCost(code, unitCost) {
+    const h = costIssueHTML(S, code, unitCost);
+    return !h || confirmBox("تأكد من سعر التكلفة", h, "التكلفة صحيحة");
 }
 
 /* سعر الزوج بالنسبة للدولار بصيغة مفهومة: «ل.س لكل 1$» أو «$ لكل 1€» */
@@ -236,7 +249,7 @@ function defaultSettings() {
         refOverride: {},
         costMethod: "avg", rounding: "half-up", valuation: "reference",
         closeMode: "manual", dayStartHour: 0, timeZone: "Asia/Damascus",
-        users: [{ id: "u-admin", username: "admin", name: "المدير", role: "manager", hash: passHash("u-admin", "1234"), mustChange: false }]
+        users: [{ id: "u-admin", username: "admin", name: "المدير", role: "manager", hash: SXAuth.legacyHash("u-admin", "1234"), mustChange: false }]
     };
 }
 function settingsRec() { const r = records.get("settings"); return r && !r.deleted ? r : defaultSettings(); }
@@ -293,9 +306,9 @@ function commit(changes, opts) {
         await reloadRecords();
         const savedSync = await DB.get("meta", "sync");
         if (savedSync) syncMeta = savedSync;
+        recompute(); /* الدوال التالية (الإقفال مثلاً) تقرأ أحدث نسخة لا نسخة الشاشة */
+        const prevState = ST;
         if (typeof changes === "function") changes = changes(records);
-        const prevSettings = effectiveSettings();
-        const prevState = E.replay(Array.from(records.values()), prevSettings);
         const next = new Map(records);
         changes.forEach(function (r) { stamp(r, !records.has(r.id)); next.set(r.id, r); });
         const nextSettings = effectiveSettings(next);
@@ -441,13 +454,45 @@ function showLogin() {
     /* لا ننقل المؤشر إن بدأ المستخدم الكتابة في النموذج */
     setTimeout(function () { if (!$("#loginForm").contains(document.activeElement)) $("#loginUser").focus(); }, 50);
 }
-function login(username, password) {
+let loginFails = 0, loginLockedUntil = 0;
+async function login(username, password) {
+    const wait = Math.ceil((loginLockedUntil - Date.now()) / 1000);
+    if (wait > 0) return "محاولات كثيرة خاطئة. انتظر " + wait + " ثانية ثم أعد المحاولة.";
     const u = users().find(function (x) { return x.username.toLowerCase() === username.trim().toLowerCase(); });
-    if (!u || u.hash !== passHash(u.id, password)) return false;
+    if (!u || !(await SXAuth.verify(u.id, password, u.hash))) {
+        if (++loginFails >= 5) { loginFails = 0; loginLockedUntil = Date.now() + 30000; }
+        return "اسم المستخدم أو كلمة المرور غير صحيحة.";
+    }
+    loginFails = 0;
     me = u;
     /* جلسة لكل جهاز: الدخول بالحساب نفسه من أكثر من جوال مسموح في الوقت نفسه */
-    lsSet("sx_session", JSON.stringify({ id: u.id, hash: u.hash, at: nowISO() }));
-    return true;
+    saveSession();
+    if (SXAuth.isLegacy(u.hash) && !hasDefaultPassword(u) && hasOpening()) upgradeHash(u, await SXAuth.hash(password));
+    return null;
+}
+function saveSession() { lsSet("sx_session", JSON.stringify({ id: me.id, hash: me.hash, at: nowISO() })); }
+function hasDefaultPassword(u) { return !!u && (u.mustChange || u.hash === SXAuth.legacyHash(u.id, "1234")); }
+/* ترقية التجزئة القديمة بصمت. مع المزامنة ننتظر الاتصال أولاً حتى لا تُكتب إعدادات قديمة فوق أحدث منها */
+function upgradeHash(u, fresh, tries) {
+    setTimeout(async function () {
+        if (!me || me.id !== u.id || me.hash !== u.hash) return;
+        if (syncMeta.enabled && fb.status !== "online") { if ((tries || 0) < 20) upgradeHash(u, fresh, (tries || 0) + 1); return; }
+        try {
+            await saveUsers(function (list) {
+                const t = list.find(function (x) { return x.id === u.id; });
+                if (!t || t.hash !== u.hash) return "skip";
+                t.hash = fresh;
+            });
+            me = users().find(function (x) { return x.id === u.id; });
+            saveSession();
+        } catch (e) { if (!e || e.message !== "skip") console.warn("hash upgrade", e); }
+    }, 8000);
+}
+/* كلمة المرور الافتراضية لا تُستعمل مع بيانات حقيقية: تغييرها إلزامي بعد إعداد الصندوق */
+async function enforcePassword() {
+    if (!me || !hasOpening() || !hasDefaultPassword(me) || $(".modal")) return;
+    await changePassword(me.id, true);
+    if (me && hasDefaultPassword(me)) { toast("يجب تغيير كلمة المرور الافتراضية للمتابعة.", "warn", 7000); logout(); }
 }
 function logout() {
     lsSet("sx_session", null);
@@ -491,39 +536,30 @@ function buildClose(day, auto, note) {
     };
 }
 async function closeUpTo(day, auto) {
-    const list = unclosedDays(day);
-    if (list.indexOf(day) < 0 && !isClosed(day)) list.push(day);
-    if (!list.length) throw new UserError("اليوم " + fmtDay(day) + " مقفل مسبقاً.");
-    const changes = list.map(function (d) { return buildClose(d, auto); });
-    await commit(changes, {
-        validate: false,
-        check: function (next) {
-            for (let i = 0; i < list.length; i++) {
-                const c = next.get("close-" + list[i]);
-                const prev = records.get("close-" + list[i]);
-                if (prev && prev.status === "closed" && !prev.deleted) return "اليوم " + fmtDay(list[i]) + " مقفل مسبقاً (ربما من جهاز أو تبويب آخر).";
-                if (!c) return "تعذر الإقفال";
-            }
-            return null;
-        }
-    });
-    return list.length;
+    let n = 0;
+    /* الملخصات تُبنى داخل القفل على أحدث السجلات */
+    await commit(function () {
+        if (isClosed(day)) throw new UserError("اليوم " + fmtDay(day) + " مقفل مسبقاً (ربما من جهاز أو تبويب آخر).");
+        const list = unclosedDays(day);
+        if (list.indexOf(day) < 0) list.push(day);
+        n = list.length;
+        return list.map(function (d) { return buildClose(d, auto); });
+    }, { validate: false });
+    return n;
 }
 async function autoCloseTick() {
     if (!S || !me || S.closeMode !== "auto") return;
     const today = clockDay();
     /* الإقفال التلقائي لا يعيد إقفال يوم أُعيد فتحه يدوياً */
-    const targets = activityDays().filter(function (d) { return d < today && !closeOf(d); });
+    const pick = function () { return activityDays().filter(function (d) { return d < today && !closeOf(d); }); };
+    let targets = pick();
     if (!targets.length) return;
     try {
-        const changes = targets.map(function (d) { return buildClose(d, true); });
-        await commit(changes, {
-            validate: false,
-            check: function () {
-                for (let i = 0; i < targets.length; i++) if (closeOf(targets[i])) return "skip";
-                return null;
-            }
-        });
+        await commit(function () {
+            targets = pick();
+            if (!targets.length) throw new UserError("skip");
+            return targets.map(function (d) { return buildClose(d, true); });
+        }, { validate: false });
         toast("أُقفل تلقائياً: " + targets.map(fmtDay).join("، "), "info");
         renderSoft();
     } catch (e) { if (!(e && e.message === "skip")) console.warn("auto close", e); }
@@ -661,6 +697,16 @@ function globalAlerts() {
         const n = ST.negatives[ST.negatives.length - 1];
         out.push('<div class="alert bad"><b>تنبيه:</b> يوجد رصيد سالب (' + esc(curName(n.cur)) + ") — غالباً بسبب عمليات متزامنة من جهازين. راجع سجل العمليات أو أضف رصيداً.</div>");
     }
+    ST.warnings.filter(function (w) { return w.kind === "opening-cost"; }).forEach(function (w) {
+        out.push('<div class="alert warn"><b>رصيد افتتاحي بلا تكلفة (' + esc(curName(w.cur)) + "):</b> احتُسب بالسعر المرجعي بدل صفر حتى لا يظهر ربح وهمي. أدخل تكلفته الحقيقية من «التكلفة والتسويات».</div>");
+    });
+    const drift = ST.warnings.filter(function (w) { return w.kind === "count-drift"; });
+    if (drift.length) out.push('<div class="alert info"><b>تسوية جرد أُعيد حسابها:</b> عُدّلت عمليات تسبق الجرد، فضُبط الفرق ليبقى الرصيد مطابقاً لما عددته: ' + drift.slice(-3).map(function (w) {
+        const dp = E.decimalsOf(S, w.cur);
+        return '<span class="ltr">' + esc(w.no) + "</span> " + esc(curName(w.cur)) + " (كان " + fmt(w.saved, dp) + "، صار " + fmt(w.live, dp) + ")";
+    }).join("، ") + "</div>");
+    const idn = E.identity(ST);
+    if (!idn.ok) out.push('<div class="alert bad"><b>الصندوق غير متوازن:</b> فرق ' + fmtUSD(idn.diff) + " بين الأرصدة ومصادرها. نزّل نسخة احتياطية وراجع «الأرباح والخسائر».</div>");
     const stale = staleCloses();
     if (stale.length) out.push('<div class="alert warn"><b>نتائج غير معتمدة:</b> تغيّرت نتائج أيام مقفلة بعد إقفالها (' + stale.map(fmtDay).join("، ") + '). أعد اعتمادها من صفحة «إقفال اليوم».</div>');
     const reopened = byType("close").filter(function (c) { return c.status === "reopened"; });
@@ -789,12 +835,14 @@ function renderSetup(main) {
                 const tmp = Object.assign({}, S, { currencies: d.currencies, rates: d.rates });
                 const err = validateRates(tmp, d.rates, true);
                 if (err) { toast(err, "bad"); return; }
+                if (!(await confirmRates(tmp, d.rates, null))) return;
             }
             d.step++; render(); return;
         }
         if (act === "s-save") {
             const tmp = Object.assign({}, S, { currencies: d.currencies, rates: d.rates });
             const balances = {};
+            let costWarn = "";
             for (const c of E.enabledCurrencies(tmp)) {
                 const o = d.opening[c.code];
                 const q = o.qty === "" ? E.ZERO : E.parse(o.qty);
@@ -807,20 +855,22 @@ function renderSetup(main) {
                     const r = E.parse(o.rate || ph);
                     if (q.gt(0) && (!r || r.lte(0))) { $("#setupErr").textContent = "أدخل تكلفة صحيحة لرصيد " + c.name; return; }
                     unit = r && r.gt(0) ? (E.pairOf(tmp, "USD", c.code).base === "USD" ? E.ONE.div(r) : r) : E.ZERO;
+                    if (q.gt(0)) costWarn += costIssueHTML(tmp, c.code, unit);
                 }
                 balances[c.code] = { qty: q.toFixed(), unitCost: unit.toFixed() };
             }
-            const ok = await confirmBox("حفظ الإعداد الافتتاحي", "سيُحفظ الصندوق الافتتاحي والأسعار. يمكن تعديلها لاحقاً من الإعدادات قبل أول عملية فقط.", "حفظ");
+            const ok = await confirmBox("حفظ الإعداد الافتتاحي", "سيُحفظ الصندوق الافتتاحي والأسعار. يمكن تعديلها لاحقاً من الإعدادات قبل أول عملية فقط." + costWarn, costWarn ? "التكلفة صحيحة، احفظ" : "حفظ");
             if (!ok) return;
             try {
                 const set = clone(settingsRec());
                 set.currencies = d.currencies;
                 const changes = [set].concat(rateRecords(d.rates, tmp));
-                changes.push({ id: "opening", type: "opening", day: "", at: nowISO(), balances: balances });
+                changes.push({ id: "opening", type: "opening", day: "", at: nowISO(), balances: balances, refRates: E.refRatesToStrings(E.refRates(tmp)) });
                 await commit(changes);
                 setupDraft = null;
                 toast("تم إعداد الصندوق. يمكنك البدء بالعمليات.", "ok");
                 go("dashboard");
+                enforcePassword();
             } catch (err) { $("#setupErr").textContent = failMsg(err); }
         }
     };
@@ -1065,7 +1115,7 @@ function renderRates(main) {
     const editable = can("rates");
     const refs = ST.refs;
     main.innerHTML = pageHead("أسعار الشراء والبيع", "تُستدعى تلقائياً عند اختيار العملات، ويمكن تعديل السعر داخل العملية دون تغيير السعر الافتراضي. العمليات المحفوظة تحتفظ بسعرها الفعلي.") +
-        '<div class="card">' + ratesTable(E.allPairs(S), draft, S, editable) +
+        '<div id="ratesIssues"></div><div class="card">' + ratesTable(E.allPairs(S), draft, S, editable) +
         '<p class="muted small">الاتجاه: «1 أساس = س مقابل». إذا استلم الصراف العملة الأساس فهو يشتريها بسعر الشراء، وإذا سلّمها فهو يبيعها بسعر البيع.</p>' +
         (editable ? '<div class="row"><button class="btn primary big" data-act="save-rates">حفظ الأسعار</button><span class="muted small" id="ratesMsg"></span></div>' : '<div class="alert info">عرض فقط — تعديل الأسعار للمدير.</div>') + "</div>" +
         '<div class="card"><h3>أسعار التقييم المرجعية</h3><p class="muted small">تُستخدم لتقييم العملات بالدولار وحساب الأرباح وتحويلها إلى الليرة. الافتراضي: منتصف سعري الشراء والبيع مع الدولار (يمكن تجاوزه من الإعدادات). يُحفظ السعر المرجعي مع كل عملية فلا تتغير نتائجها لاحقاً.</p>' +
@@ -1076,15 +1126,16 @@ function renderRates(main) {
             return "<tr><td>" + esc(c.name) + '</td><td class="num">' + (r ? fmtTrim(r, 6) : '<span class="neg">غير متوفر</span>') + "</td><td>" + src + "</td></tr>";
         }).join("") + "</tbody></table></div></div>";
     bindRateInputs(main, draft);
+    const saved = E.checkRates(S, S.rates, null);
+    if (saved.warnings.length || saved.errors.length) $("#ratesIssues").innerHTML = '<div class="alert warn"><b>الأسعار المحفوظة تحتاج مراجعة:</b>' + (saved.errors.length ? " الشراء ليس أقل من البيع في " + saved.errors.map(function (x) { return esc(x.pair); }).join("، ") + "." : "") + rateIssuesHTML(saved.warnings, S) + "</div>";
     main.onclick = async function (e) {
         const b = e.target.closest("[data-act]");
         if (!b || b.dataset.act !== "save-rates") return;
         const err = validateRates(S, draft, true);
         if (err) { toast(err, "bad"); return; }
-        const warn = E.allPairs(S).filter(function (p) { const r = draft[p.key]; return r && E.parse(r.buy) && E.parse(r.sell) && E.parse(r.buy).gt(E.parse(r.sell)); });
-        if (warn.length && !(await confirmBox("تنبيه", "سعر الشراء أعلى من سعر البيع في: " + warn.map(function (p) { return esc(p.key); }).join("، ") + ". هل تريد المتابعة؟", "متابعة"))) return;
         const changes = rateRecords(draft, S);
         if (!changes.length) { toast("لا تغييرات للحفظ", "info"); return; }
+        if (!(await confirmRates(S, draft, S.rates))) return;
         b.disabled = true;
         try { await commit(changes, { validate: false }); toast("تم حفظ الأسعار (" + changes.length + " زوج)", "ok"); render(); }
         catch (er) { toast(failMsg(er), "bad"); b.disabled = false; }
@@ -1126,8 +1177,11 @@ function exCalc(f) {
         if (orig && orig.inCur === f.outCur) available = available.minus(E.dec(orig.inAmt));
     }
     res.available = available;
-    const refs = ST.refs;
-    const unit = f.outCur === S.base ? E.ONE : (c.qty.gt(0) ? c.book.div(c.qty) : (c.lastAvg || (refs[f.outCur] ? E.ONE.div(refs[f.outCur]) : E.ZERO)));
+    /* تعديل عملية: المعاينة بأسعارها المرجعية المحفوظة ومتوسطها وقتها، كما سيُحفظ فعلاً */
+    const orig0 = f.editId ? records.get(f.editId) : null, res0 = f.editId ? ST.results[f.editId] : null;
+    const refs = orig0 && orig0.refRates ? E.opRefs(orig0, ST.refs) : ST.refs;
+    res.refs = refs;
+    const unit = f.outCur === S.base ? E.ONE : res0 && orig0.outCur === f.outCur ? res0.unitCostOut : (c.qty.gt(0) ? c.book.div(c.qty) : (c.lastAvg || (refs[f.outCur] ? E.ONE.div(refs[f.outCur]) : E.ZERO)));
     res.unit = unit;
     if (!inA || !outA || inA.lte(0) || outA.lte(0)) return res;
     const bookCost = outA.times(unit);
@@ -1145,6 +1199,7 @@ function exCalc(f) {
     res.margin = refIn && refOut ? inA.div(refIn).minus(outA.div(refOut)) : null;
     res.effRate = E.rateFromAmounts(S, f.inCur, f.outCur, inA, outA);
     res.overdraw = outA.gt(available);
+    res.rateCheck = E.checkExchangeRate(S, f.inCur, f.outCur, res.effRate, refs);
     return res;
 }
 function renderExchange(main) {
@@ -1248,6 +1303,8 @@ function exUpdatePreview() {
     if (def) line += "السعر الافتراضي: <b class=\"num\">" + fmtTrim(def) + "</b>";
     else line += '<span class="warn-c">لا يوجد سعر افتراضي لهذا الزوج — أدخل السعر يدوياً أو من «أسعار الصرف».</span>';
     if (r.effRate) line += " — السعر الفعلي: <b class=\"num\">" + fmtTrim(r.effRate, 6) + "</b>";
+    const rc = r.rateCheck || E.checkExchangeRate(S, f.inCur, f.outCur, f.rate, r.refs);
+    if (rc.level !== "ok") line += '<br><span class="' + (rc.level === "block" ? "neg" : "warn-c") + '"><i class="ti ti-alert-triangle"></i> ' + rateIssueText(rc) + "</span>";
     $("#exRateLine").innerHTML = line;
     const q = $("#exQuick");
     if (q) {
@@ -1279,7 +1336,7 @@ function renderExSide(r) {
             (r.margin ? "<dt>هامش السعر مقابل المرجع</dt><dd>" + fmt(r.margin, 2) + " $</dd>" : "") : "") +
         "</dl>" +
         (r.overdraw ? '<div class="alert bad" style="margin-top:10px">المبلغ الناتج أكبر من الرصيد المتاح.</div>' : "") +
-        (r.ok && r.margin && !r.margin.minus(r.profit).abs().lt("0.01") ? '<p class="muted small">الفرق بين هامش السعر والربح المحاسبي سببه أن تكلفة العملة المسلَّمة (متوسط شرائها) تختلف عن سعرها المرجعي الحالي.</p>' : "") +
+        (r.ok && r.margin && !r.margin.minus(r.profit).abs().lt("0.01") ? '<p class="muted small">الفرق بين هامش السعر والربح المحاسبي سببه أن تكلفة العملة المسلَّمة (متوسط شرائها) تختلف عن سعرها المرجعي.</p>' : "") +
         '<p class="muted small">الأرباح بالدولار (عملة القياس) ومقابلها بالليرة بالسعر المرجعي ' + (dispRate() ? fmtTrim(dispRate(), 4) : "—") + ".</p>";
 }
 async function exSave() {
@@ -1304,13 +1361,17 @@ async function exSave() {
     if (editing && isClosed(orig.day)) { err.textContent = "يوم هذه العملية مقفل. أعد فتح اليوم أولاً."; return; }
     if (!editing && records.has(f.id)) { err.textContent = "حُفظت هذه العملية مسبقاً."; return; }
     const r = exCalc(f);
+    if (r.rateCheck && r.rateCheck.level === "block") { err.textContent = rateIssueText(r.rateCheck) + " صحّح السعر، أو حدّث «أسعار الصرف» إن تغيّر السوق."; $("#exRate").focus(); return; }
+    if (r.rateCheck && r.rateCheck.level === "warn" && !(await confirmBox("سعر بعيد عن المرجع", rateIssueText(r.rateCheck), "السعر صحيح، احفظ"))) return;
+    if (f.costMethod === "manual" && f.outCur !== S.base && !(await confirmCost(f.outCur, rateToUnitCost(f.manualRate, f.outCur)))) return;
+    if (f !== ui.ex || f.saving) return;
     const manualUnit = f.costMethod === "manual" && f.outCur !== S.base ? rateToUnitCost(f.manualRate, f.outCur) : null;
     const now = nowISO();
     const rec = Object.assign(editing ? clone(orig) : {}, {
         id: editing ? orig.id : f.id, type: "exchange",
         no: editing ? orig.no : nextNo("", "exchange"),
         day: editing ? orig.day : openDay(), at: editing ? orig.at : now,
-        inCur: f.inCur, outCur: f.outCur, inAmt: inA.toFixed(), outAmt: outA.toFixed(),
+        inCur: f.inCur, outCur: f.outCur, inAmt: roundedIn.toFixed(), outAmt: roundedOut.toFixed(),
         rate: rate.toFixed(), pair: E.pairOf(S, f.inCur, f.outCur).key,
         defaultRate: (E.defaultRate(S, f.inCur, f.outCur) || "").toString(), basis: f.basis,
         costMethod: manualUnit ? "manual" : "avg", manualUnitCost: manualUnit ? manualUnit.toFixed() : "", manualRate: manualUnit ? f.manualRate : "",
@@ -1470,6 +1531,8 @@ function renderCashbox(main) {
         const needsCost = code !== S.base && (tab === "add" || (tab === "replace" && E.dec(rec.target).gt(c.qty))) && !rec.unitCost && !(cs.qty.gt(0) || ST.refs[code]);
         if (needsCost) { err.textContent = "أدخل سعر التكلفة (لا يوجد متوسط تكلفة حالي)."; return; }
         if (!reason) { err.textContent = "اكتب سبب الحركة."; return; }
+        if (rec.unitCost && !(await confirmCost(code, rec.unitCost))) return;
+        if (rec.extraAmt && rec.extraCur !== S.base && !(await confirmCost(rec.extraCur, rec.extraUnitCost))) return;
         const desc = tab === "zero" ? "تصفير رصيد " + curName(code) + " (" + fmt(c.qty, E.decimalsOf(S, code)) + ")" :
             tab === "replace" ? "استبدال رصيد " + curName(code) + " من " + fmt(c.qty, E.decimalsOf(S, code)) + " إلى " + fmt(rec.target, E.decimalsOf(S, code)) + " (الفرق " + fmt(E.dec(rec.target).minus(c.qty), E.decimalsOf(S, code)) + ")" :
                 CASH_KINDS[tab] + (rec.nonCash ? " (غير نقدية)" : "") + ": " + fmt(amount, E.decimalsOf(S, code)) + " " + sym(code) + (rec.extraAmt ? " + " + EXTRA_CLASSES[rec.extraClass] + " " + fmtCur(rec.extraAmt, rec.extraCur) : "");
@@ -1688,10 +1751,11 @@ async function editCostFlow(key) {
         }
     });
     if (!v) return;
+    if (v.unit && !base && !(await confirmCost(v.cur, v.unit))) return;
 
     if (kind === "new") {
         const c = ST.curs[v.cur], today = openDay();
-        const rec = { id: uid("t"), type: "costadj", no: nextNo("T", "costadj"), cur: v.cur, unitCost: v.unit.toFixed(), day: v.day, at: v.day === today ? nowISO() : "", reason: v.reason };
+        const rec = { id: uid("t"), type: "costadj", no: nextNo("T", "costadj"), cur: v.cur, unitCost: v.unit.toFixed(), day: v.day, at: v.day === today ? nowISO() : "", reason: v.reason, refRates: E.refRatesToStrings(ST.refs) };
         const probe = impactOf(rec).state.results[rec.id];
         if (!probe || !probe.avgBefore) { toast("لا يوجد رصيد من " + esc(curName(v.cur)) + " في ذلك التاريخ لتعديل تكلفته.", "bad", 7000); return; }
         return applyCostChange("معاينة أثر التسوية", rec, null, fmtCostRate(probe.avgBefore, v.cur) + (c && v.day !== today ? " (في " + fmtDay(v.day) + ")" : ""), fmtCostRate(v.unit, v.cur), v.reason);
@@ -1880,6 +1944,15 @@ function periodRange(period) {
     if (period === "year") return { from: today.slice(0, 4) + "-01-01", to: today.slice(0, 4) + "-12-31", label: "سنة " + today.slice(0, 4) };
     return { from: "0000-00-00", to: "9999-12-31", label: "الأرباح التراكمية (كل الفترات)" };
 }
+/* من أين جاءت قيمة الصندوق؟ كل بند مرة واحدة، والمجموع = القيمة الدفترية للأرصدة */
+function identityCard() {
+    const x = E.identity(ST), t = x.totals;
+    const row = function (l, v, c) { return '<tr class="' + (c || "") + '"><td>' + l + '</td><td class="num">' + (v.lt(0) ? "−" : "") + fmtUSD(v.abs()) + "</td></tr>"; };
+    return '<div class="card"><div class="row"><h3 style="margin:0">مطابقة الصندوق (كل الفترات)</h3><span class="spacer"></span><span class="badge ' + (x.ok ? "ok" : "bad") + '">' + (x.ok ? "متوازن" : "فرق " + fmt(x.diff, 2) + " $") + '</span></div><div class="table-wrap" style="margin-top:12px"><table><tbody>' +
+        row("الرصيد الافتتاحي", x.opening) + row("+ إضافات رأس المال", t.capitalIn) + (t.nonCashIn.isZero() ? "" : row("+ إضافات غير نقدية", t.nonCashIn)) + row("− سحوبات الصندوق", t.capitalOut.neg()) +
+        row("+ صافي الأرباح المحققة", E.realized(t)) + row("+ تسويات التكلفة", E.adjustments(t)) + row("+ فروقات الجرد", t.inventory) + row("− سحوبات الأرباح", t.withdrawals.neg()) +
+        row("= القيمة الدفترية للصندوق", x.book, "total") + "</tbody></table></div></div>";
+}
 function renderPnl(main) {
     const per = ui.pnlPeriod;
     const rg = periodRange(per);
@@ -1914,6 +1987,8 @@ function renderPnl(main) {
         "<tr><td>فروقات الجرد المعتمدة</td><td class=\"num\">" + money(t.inventory) + "</td></tr>" +
         "<tr><td>تسويات التكلفة (خارج الربح)</td><td class=\"num\">" + money(t.costAdj) + "</td></tr>" +
         "<tr><td>فرق التكلفة اليدوية (خارج الربح)</td><td class=\"num\">" + money(t.valuation) + "</td></tr>" +
+        (t.withdrawFx.isZero() ? "" : "<tr><td>فرق قيمة السحوبات عن تكلفتها (خارج الربح)</td><td class=\"num\">" + money(t.withdrawFx) + "</td></tr>") +
+        (t.coverage.isZero() ? "" : "<tr><td>فرق تغطية رصيد سالب (خارج الربح)</td><td class=\"num\">" + money(t.coverage) + "</td></tr>") +
         "<tr><td>سحوبات الأرباح (ليست خسارة)</td><td class=\"num\">" + fmtUSD(t.withdrawals) + "</td></tr>" +
         "<tr><td>إضافات رأس المال / سحوبات الصندوق (ليست ربحاً)</td><td class=\"num\">" + fmtUSD(t.capitalIn) + " / " + fmtUSD(t.capitalOut) + "</td></tr>" +
         "<tr><td>إضافات رصيد غير نقدية (ليست ربحاً)</td><td class=\"num\">" + fmtUSD(t.nonCashIn) + "</td></tr>" +
@@ -1921,6 +1996,7 @@ function renderPnl(main) {
         "<tr><td>أرباح غير محققة حالياً (إعادة تقييم الأرصدة)</td><td class=\"num\">" + money(unreal.total) + "</td></tr>" +
         "</tbody></table></div>" +
         '<p class="muted small">المتبقي للسحب = صافي الأرباح المحققة + فروقات الجرد − السحوبات. تسويات التكلفة لا تدخل فيه، وأثرها يظهر في أرباح العمليات اللاحقة عبر المتوسط الجديد.</p><p class="muted small">سياسة الاعتراف بالأرباح الحالية: ' + (S.valuation === "cost" ? "«عند العودة إلى الدولار» — تبديل عملتين غير الدولار لا يحقق ربحاً حتى تُستبدل العملة بدولار." : "«التقييم المرجعي» — العملة المستلمة تُقيَّم بالسعر المرجعي وقت العملية، والربح = قيمتها − التكلفة الدفترية للعملة المسلّمة.") + " يختلف هامش السعر عن الربح المحاسبي حين تختلف تكلفة شراء العملة المسلّمة عن سعرها المرجعي الحالي.</p></div>" +
+        identityCard() +
         '<div class="card"><h3>الأرباح حسب زوج العملات</h3><div class="table-wrap"><table><thead><tr><th>الزوج</th><th>العمليات</th><th>الأرباح</th><th>الخسائر</th><th>الصافي</th></tr></thead><tbody>' +
         (Object.keys(byPair).length ? Object.keys(byPair).sort().map(function (k) {
             const b = byPair[k];
@@ -2123,6 +2199,8 @@ function showCloseDetail(day) {
 /* =========================================================
    سحب الأرباح
    ========================================================= */
+/* السعر محفوظ «وحدات لكل دولار»؛ يُعرض باتجاه الزوج المعتاد */
+function wdRateText(r) { return r.cur === S.base ? "1" : fmtCostRate(E.ONE.div(E.dec(r.rate || 1)), r.cur); }
 function renderWithdraw(main) {
     const allowed = can("withdraw");
     const all = sumDays(function () { return true; });
@@ -2146,7 +2224,7 @@ function renderWithdraw(main) {
         '<p class="error-text" id="wdErr"></p><button class="btn primary big" data-act="wd-save"' + (allowed ? "" : " disabled") + ">تسجيل السحب</button></div>" +
         '<div class="card"><h3>سجل سحوبات الأرباح</h3><div class="table-wrap"><table><thead><tr><th>رقم</th><th>التاريخ</th><th>العملة</th><th>المبلغ</th><th>السعر</th><th>بالدولار</th><th>ملاحظات</th><th>بواسطة</th><th></th></tr></thead><tbody>' +
         (list.length ? list.map(function (r) {
-            return '<tr class="' + (r.deleted ? "deleted" : "") + '"><td class="ltr">' + esc(r.no || "") + "</td><td>" + fmtDay(r.day) + "</td><td>" + esc(r.cur) + '</td><td class="num">' + fmt(r.amount, E.decimalsOf(S, r.cur)) + '</td><td class="num">' + fmtTrim(r.rate || 1, 6) + '</td><td class="num">' + fmt(r.usdValue, 2) +
+            return '<tr class="' + (r.deleted ? "deleted" : "") + '"><td class="ltr">' + esc(r.no || "") + "</td><td>" + fmtDay(r.day) + "</td><td>" + esc(r.cur) + '</td><td class="num">' + fmt(r.amount, E.decimalsOf(S, r.cur)) + '</td><td class="small">' + esc(wdRateText(r)) + '</td><td class="num">' + fmt(r.usdValue, 2) +
                 '</td><td class="wrap">' + esc(r.note || "") + "</td><td>" + esc(r.createdBy || "") + "</td><td>" + (!r.deleted && allowed && !isClosed(r.day) ? '<button class="btn sm act-danger" data-del="' + esc(r.id) + '">حذف</button>' : "") + "</td></tr>";
         }).join("") : '<tr><td colspan="9" class="empty">لا توجد سحوبات</td></tr>') + "</tbody></table></div></div>";
 
@@ -2165,7 +2243,7 @@ function renderWithdraw(main) {
         const a = E.parse($("#wdAmt").value), r = E.parse($("#wdRate").value);
         if (!a || !r || r.lte(0)) return null;
         if (code === S.base) return a;
-        return E.pairOf(S, S.base, code).base === S.base ? a.div(r) : a.times(r);
+        return E.roundAmount(S, S.base, E.pairOf(S, S.base, code).base === S.base ? a.div(r) : a.times(r));
     }
     function calc() { const u = usdOf(); $("#wdUsd").value = u ? fmt(u, 2) : ""; }
     $("#wdCur").addEventListener("change", setRate);
@@ -2182,6 +2260,9 @@ function renderWithdraw(main) {
         if (!a || a.lte(0)) { err.textContent = "أدخل مبلغاً أكبر من صفر."; return; }
         if (!E.roundAmount(S, code, a).eq(a)) { err.textContent = "عدد المنازل العشرية أكبر من المسموح."; return; }
         if (!usd) { err.textContent = "أدخل سعر تحويل صحيحاً."; return; }
+        if (usd.lte(0)) { err.textContent = "المبلغ أصغر من سنت واحد بالدولار."; return; }
+        const rc = E.checkUnitCost(S, code, rateToUnitCost($("#wdRate").value, code) || E.ONE);
+        if (rc.level === "block") { err.textContent = "سعر التحويل بعيد جداً عن السعر المرجعي" + (rc.inverted ? "، ويبدو مقلوباً" : "") + ". راجعه."; return; }
         if (a.gt(E.cashOf(ST.curs[code]))) { err.textContent = "المبلغ أكبر من رصيد " + curName(code) + "."; return; }
         let msg = "سحب " + fmtCur(a, code) + " (≈ " + fmtUSD(usd) + ") من الأرباح.";
         if (usd.gt(available)) msg += '<div class="alert warn" style="margin-top:8px">المبلغ أكبر من الأرباح المتبقية (' + fmtUSD(available) + "). الفرق سيُسحب من رأس المال.</div>";
@@ -2190,7 +2271,7 @@ function renderWithdraw(main) {
         const rec = {
             id: uid("w"), type: "withdrawal", no: nextNo("W", "withdrawal"), day: openDay(), at: nowISO(), cur: code, amount: a.toFixed(),
             rate: code === S.base ? "1" : (E.pairOf(S, S.base, code).base === S.base ? E.dec(r).toFixed() : E.ONE.div(E.dec(r)).toFixed()),
-            usdValue: usd.toFixed(), note: $("#wdNote").value.trim()
+            usdValue: usd.toFixed(), note: $("#wdNote").value.trim(), refRates: E.refRatesToStrings(ST.refs)
         };
         try { await commit([rec]); toast("تم تسجيل سحب الأرباح", "ok"); render(); }
         catch (er) { err.textContent = failMsg(er); }
@@ -2224,7 +2305,7 @@ function renderCount(main) {
             const st = k.settled ? '<span class="badge ok">مسوّى</span>' : (linked ? '<span class="badge info">سُوّي لاحقاً (' + esc(linked.no) + ")</span>" : '<span class="badge">محفوظ دون تسوية</span>');
             const anyDiff = (k.lines || []).some(function (l) { return !E.dec(l.diff).isZero(); });
             return '<tr><td class="ltr">' + esc(k.no) + "</td><td>" + fmtDay(k.day) + '</td><td class="num">' + esc(fmtTime(k.at)) + "</td><td>" + (k.lines || []).map(function (l) { return esc(l.cur); }).join("، ") + '</td><td class="wrap small">' +
-                (k.lines || []).map(function (l) { return esc(l.cur) + ": " + fmt(l.recorded, E.decimalsOf(S, l.cur)) + " ← " + fmt(l.actual, E.decimalsOf(S, l.cur)) + ' (<span class="' + cls(l.diff) + '">' + fmt(l.diff, E.decimalsOf(S, l.cur)) + "</span>)"; }).join("<br>") +
+                (k.lines || []).map(function (l) { return esc(l.cur) + ": " + fmt(l.recorded, E.decimalsOf(S, l.cur)) + " ← " + fmt(l.actual, E.decimalsOf(S, l.cur)) + ' (<span class="' + cls(l.diff) + '">' + fmt(l.diff, E.decimalsOf(S, l.cur)) + "</span>)" + countDriftText(k, l); }).join("<br>") +
                 "</td><td>" + (anyDiff ? '<span class="badge warn">فيه فروقات</span>' : '<span class="badge ok">مطابق</span>') + "</td><td>" + st + '</td><td class="wrap">' + esc(k.reason || "") + "</td><td>" +
                 (!k.settled && !k.settledBy && anyDiff && can("settle") ? '<button class="btn sm" data-settle="' + esc(k.id) + '">تسوية الآن</button>' : "") + "</td></tr>";
         }).join("") : '<tr><td colspan="9" class="empty">لا توجد عمليات جرد</td></tr>') + "</tbody></table></div></div>";
@@ -2282,7 +2363,7 @@ function renderCount(main) {
         if (!choice) return;
         if (choice === "settle" && !reason) { err.textContent = "اكتب سبب التسوية أولاً."; return; }
         const rec = {
-            id: uid("k"), type: "count", no: nextNo("K", "count"), day: openDay(), at: nowISO(), settled: choice === "settle", reason: reason,
+            id: uid("k"), type: "count", no: nextNo("K", "count"), day: openDay(), at: nowISO(), settled: choice === "settle", reason: reason, refRates: E.refRatesToStrings(ST.refs),
             lines: ls.map(function (l) { return { cur: l.cur, recorded: l.recorded.toFixed(), actual: l.actual.toFixed(), diff: l.actual.minus(l.recorded).toFixed() }; })
         };
         if (rec.settled) rec.settledAt = rec.at;
@@ -2304,12 +2385,17 @@ function renderCount(main) {
         } catch (er) { err.textContent = failMsg(er); }
     };
 }
+/* الفرق المطبَّق فعلاً إن اختلف عن المحفوظ وقت الجرد */
+function countDriftText(k, l) {
+    const x = ((ST.results[k.id] || {}).lines || {})[l.cur];
+    return k.settled && x && !x.diff.eq(x.saved) ? ' <span class="warn-c">المطبَّق الآن ' + fmt(x.diff, E.decimalsOf(S, l.cur)) + "</span>" : "";
+}
 async function settleLater(id) {
     const k = records.get(id);
     if (!k || k.settled || k.settledBy) { toast("سُوّي هذا الجرد مسبقاً", "bad"); return; }
-    const reason = await promptBox("تسوية الجرد " + k.no, "ستُطبَّق الفروقات المسجلة في الجرد على الأرصدة الحالية كتسوية جديدة بتاريخ اليوم.", "سبب التسوية", { okText: "تسوية" });
+    const reason = await promptBox("تسوية الجرد " + k.no, "ستُطبَّق فروقات لحظة العدّ على الأرصدة الحالية كتسوية جديدة بتاريخ اليوم.", "سبب التسوية", { okText: "تسوية" });
     if (!reason) return;
-    const rec = { id: uid("k"), type: "count", no: nextNo("K", "count"), day: openDay(), at: nowISO(), settled: true, settledAt: nowISO(), reason: reason, fromCount: k.id, lines: clone(k.lines) };
+    const rec = { id: uid("k"), type: "count", no: nextNo("K", "count"), day: openDay(), at: nowISO(), settled: true, settledAt: nowISO(), reason: reason, fromCount: k.id, refRates: E.refRatesToStrings(ST.refs), lines: clone(k.lines).map(function (l) { const x = ((ST.results[k.id] || {}).lines || {})[l.cur]; if (x) l.diff = x.live.toFixed(); return l; }) };
     const upd = Object.assign(clone(k), { settledBy: rec.id });
     try {
         await commit([rec, upd, audit("settle", upd, k, reason)], {
@@ -2636,9 +2722,9 @@ function buildReportInner(type, from, to) {
         let t = E.ZERO;
         const rows = byType("withdrawal").filter(function (r) { return inRange(r.day, from, to); }).sort(E.sortLedger).map(function (r) {
             t = t.plus(r.usdValue);
-            return [r.no || "", fmtDay(r.day), r.cur, cN(r.amount, E.decimalsOf(S, r.cur)), cN(r.rate || 1, 6), cN(r.usdValue, 2), r.note || "", r.createdBy || ""];
+            return [r.no || "", fmtDay(r.day), r.cur, cN(r.amount, E.decimalsOf(S, r.cur)), wdRateText(r), cN(r.usdValue, 2), r.note || "", r.createdBy || ""];
         });
-        return { title: title, head: ["رقم", "التاريخ", "العملة", "المبلغ", "السعر (وحدات/$)", "بالدولار", "ملاحظات", "بواسطة"], rows: rows, totals: ["الإجمالي", "", "", "", "", cN(t, 2), "", ""] };
+        return { title: title, head: ["رقم", "التاريخ", "العملة", "المبلغ", "السعر", "بالدولار", "ملاحظات", "بواسطة"], rows: rows, totals: ["الإجمالي", "", "", "", "", cN(t, 2), "", ""] };
     }
     if (type === "counts" || type === "countDiffs") {
         const rows = [];
@@ -2646,11 +2732,12 @@ function buildReportInner(type, from, to) {
         byType("count").filter(function (r) { return inRange(r.day, from, to); }).sort(E.sortLedger).forEach(function (k) {
             const res = ST.results[k.id];
             (k.lines || []).forEach(function (l) {
-                if (type === "countDiffs" && E.dec(l.diff).isZero()) return;
                 const li = res && res.lines[l.cur];
+                const diff = li ? li.diff : E.dec(l.diff);
+                if (type === "countDiffs" && diff.isZero()) return;
                 if (k.settled && li) t = t.plus(li.bookDelta);
-                rows.push([k.no, fmtDay(k.day), fmtTime(k.at), l.cur, cN(l.recorded, E.decimalsOf(S, l.cur)), cN(l.actual, E.decimalsOf(S, l.cur)), cN(l.diff, E.decimalsOf(S, l.cur), true),
-                    E.dec(l.diff).isZero() ? "مطابق" : E.dec(l.diff).lt(0) ? "نقص" : "زيادة", k.settled ? "نعم" : (k.settledBy ? "لاحقاً" : "لا"), li ? cN(k.settled ? li.bookDelta : li.atRef, 2, true) : "", k.reason || ""]);
+                rows.push([k.no, fmtDay(k.day), fmtTime(k.at), l.cur, cN(k.settled && li ? E.dec(l.actual).minus(diff) : l.recorded, E.decimalsOf(S, l.cur)), cN(l.actual, E.decimalsOf(S, l.cur)), cN(diff, E.decimalsOf(S, l.cur), true),
+                    diff.isZero() ? "مطابق" : diff.lt(0) ? "نقص" : "زيادة", k.settled ? "نعم" : (k.settledBy ? "لاحقاً" : "لا"), li ? cN(k.settled ? li.bookDelta : li.atRef, 2, true) : "", k.reason || ""]);
             });
         });
         return { title: title, head: ["رقم الجرد", "التاريخ", "الوقت", "العملة", "المسجل", "الفعلي", "الفرق", "الحالة", "تمت التسوية؟", "الأثر بالدولار", "السبب"], rows: rows, totals: ["إجمالي أثر التسويات المعتمدة", "", "", "", "", "", "", "", "", cN(t, 2, true), ""] };
@@ -2775,6 +2862,7 @@ function renderSettings(main) {
             '<label class="field"><span>طريقة حساب التكلفة الافتراضية</span><select id="stCost"><option value="avg"' + (set.costMethod !== "manual" ? " selected" : "") + '>المتوسط المرجح التلقائي</option><option value="manual"' + (set.costMethod === "manual" ? " selected" : "") + ">التكلفة اليدوية</option></select></label>" +
             '<label class="field"><span>سياسة التقريب (للمبالغ النهائية فقط)</span><select id="stRound">' + [["half-up", "تقريب نصف للأعلى"], ["half-even", "تقريب مصرفي"], ["down", "قطع (للأسفل)"], ["up", "للأعلى"]].map(function (o) { return '<option value="' + o[0] + '"' + (set.rounding === o[0] ? " selected" : "") + ">" + o[1] + "</option>"; }).join("") + "</select></label>" +
             '<label class="field"><span>سياسة الاعتراف بالأرباح</span><select id="stVal"><option value="reference"' + (set.valuation !== "cost" ? " selected" : "") + '>التقييم المرجعي (ربح كل عملية فوراً)</option><option value="cost"' + (set.valuation === "cost" ? " selected" : "") + ">عند العودة إلى الدولار فقط</option></select><span class=\"hint\">" + (opsExist ? "تغييرها يعيد احتساب كل الأرباح السابقة؛ الأيام المقفلة ستحتاج إعادة اعتماد." : "") + "</span></label>" +
+            '<label class="field"><span>أقصى انحراف لسعر العملية عن المرجع (%)</span><input id="stDev2" class="num-in" inputmode="decimal" value="' + esc(set.maxRateDev || "") + '" placeholder="' + E.RATE_LIMITS.warnPct + '"><span class="hint">فوقه يطلب النظام تأكيداً، وفوق ' + E.RATE_LIMITS.blockPct + '% يرفض السعر.</span></label>' +
             '<label class="field"><span>اسم المحل (للطباعة)</span><input id="stShop" value="' + esc(set.shopName || "") + '"></label></div>' +
             '<h4 style="margin-top:14px">الأسعار المرجعية المستخدمة في التقييم (اختياري)</h4><p class="muted small">فارغ = منتصف سعري الشراء والبيع مع الدولار. القيمة: عدد الوحدات لكل 1 دولار.</p><div class="grid g4">' +
             set.currencies.filter(function (c) { return c.code !== "USD" && c.enabled; }).map(function (c) {
@@ -2796,7 +2884,7 @@ function renderSettings(main) {
         '<div class="table-wrap"><table><thead><tr><th>اسم المستخدم</th><th>الاسم</th><th>الصلاحية</th><th></th></tr></thead><tbody>' +
         set.users.map(function (u) {
             const self = me && u.id === me.id;
-            return "<tr><td class=\"ltr\"><b>" + esc(u.username) + "</b>" + (self ? ' <span class="badge info">أنت</span>' : "") + (u.mustChange ? ' <span class="badge warn">كلمة مرور افتراضية</span>' : "") + "</td><td>" + esc(u.name || "") + "</td><td>" + esc(ROLES[u.role] || u.role) + "</td><td>" +
+            return "<tr><td class=\"ltr\"><b>" + esc(u.username) + "</b>" + (self ? ' <span class="badge info">أنت</span>' : "") + (hasDefaultPassword(u) ? ' <span class="badge warn">كلمة مرور افتراضية</span>' : "") + "</td><td>" + esc(u.name || "") + "</td><td>" + esc(ROLES[u.role] || u.role) + "</td><td>" +
                 (self || isMgr ? '<button class="btn sm" data-pw="' + esc(u.id) + '">كلمة المرور</button>' : "") +
                 (isMgr ? '<button class="btn sm" data-ue="' + esc(u.id) + '">تعديل</button>' + (self ? "" : '<button class="btn sm" data-ud="' + esc(u.id) + '">حذف</button>') : "") + "</td></tr>";
         }).join("") + "</tbody></table></div>" +
@@ -2883,6 +2971,9 @@ function renderSettings(main) {
             }
             set.costMethod = $("#stCost").value; set.rounding = $("#stRound").value; set.valuation = $("#stVal").value; set.shopName = $("#stShop").value.trim();
             set.closeMode = $("#stClose").value; set.dayStartHour = Number($("#stHour").value); set.timeZone = $("#stTz").value;
+            const dv = $("#stDev2").value.trim(), dvN = E.parse(dv);
+            if (dv && (!dvN || dvN.lte(0) || dvN.gt(E.RATE_LIMITS.blockPct))) { toast("أقصى انحراف: رقم بين 0 و" + E.RATE_LIMITS.blockPct, "bad"); return; }
+            if (dv || set.maxRateDev) set.maxRateDev = dv ? dvN.toFixed() : "";
             set.refOverride = {};
             for (const el of $$("[data-ref]", main)) {
                 const v = el.value.trim();
@@ -2890,6 +2981,8 @@ function renderSettings(main) {
                 const r = E.parse(v);
                 if (!r || r.lte(0)) { toast("سعر مرجعي غير صالح لـ " + el.dataset.ref, "bad"); return; }
                 set.refOverride[el.dataset.ref] = r.toFixed();
+                const mkt = E.refRates(Object.assign({}, S, { refOverride: {} }))[el.dataset.ref], cr = mkt ? E.compareRate(S, r, mkt) : null;
+                if (cr && cr.level === "block") { toast("السعر المرجعي لـ " + esc(el.dataset.ref) + ": " + rateIssueText(cr, "منتصف الشراء والبيع"), "bad", 8000); return; }
             }
             const old = settingsRec();
             if (opsExist && old.valuation !== set.valuation && !(await confirmBox("تغيير سياسة الاعتراف بالأرباح", "سيعاد احتساب أرباح كل العمليات السابقة وفق السياسة الجديدة، وستحتاج الأيام المقفلة إلى إعادة اعتماد. متابعة؟", "متابعة"))) return;
@@ -2929,33 +3022,36 @@ async function saveUsers(mutate) {
         return [set];
     }, { validate: false });
 }
-function changePassword(id) {
+function changePassword(id, forced) {
     const u = users().find(function (x) { return x.id === id; });
     if (!u) return;
     const self = me && me.id === id;
     return modal("<h3>تغيير كلمة مرور " + esc(u.username) + "</h3>" +
-        (self && u.mustChange ? '<div class="alert warn">أنت تستخدم كلمة المرور الافتراضية. غيّرها الآن لحماية بياناتك.</div>' : "") +
-        (self ? '<label class="field"><span>كلمة المرور الحالية</span><input type="password" id="pwOld" autocomplete="current-password"></label>' : "") +
-        '<label class="field" style="margin-top:10px"><span>كلمة المرور الجديدة (4 أحرف على الأقل)</span><input type="password" id="pwNew" autocomplete="new-password"></label>' +
+        (self && hasDefaultPassword(u) ? '<div class="alert warn">كلمة المرور الحالية 1234 معروفة للجميع. اختر كلمة خاصة بك لحماية بيانات الصندوق، واحفظها: لا يمكن استرجاعها.</div>' : "") +
+        (self && !forced ? '<label class="field"><span>كلمة المرور الحالية</span><input type="password" id="pwOld" autocomplete="current-password"></label>' : "") +
+        '<label class="field" style="margin-top:10px"><span>كلمة المرور الجديدة (6 أحرف أو أرقام على الأقل)</span><input type="password" id="pwNew" autocomplete="new-password"></label>' +
         '<label class="field" style="margin-top:10px"><span>تأكيد كلمة المرور</span><input type="password" id="pwNew2" autocomplete="new-password"></label>' +
-        '<p class="error-text" id="pwErr"></p><div class="actions"><button class="btn primary" data-modal="ok">حفظ</button><button class="btn" data-modal="cancel">' + (self && u.mustChange ? "لاحقاً" : "إلغاء") + "</button></div>", {
+        '<p class="error-text" id="pwErr"></p><div class="actions"><button class="btn primary" data-modal="ok">حفظ</button><button class="btn" data-modal="cancel">' + (forced ? "تسجيل الخروج" : "إلغاء") + "</button></div>", {
+        noEscape: !!forced,
         collect: function (box) {
             const err = box.querySelector("#pwErr");
-            if (self && passHash(u.id, box.querySelector("#pwOld").value) !== u.hash) { err.textContent = "كلمة المرور الحالية غير صحيحة."; return false; }
             const a = box.querySelector("#pwNew").value, b = box.querySelector("#pwNew2").value;
-            if (a.length < 4) { err.textContent = "كلمة المرور قصيرة."; return false; }
+            const weak = SXAuth.weakness(a, u.username);
+            if (weak) { err.textContent = weak; return false; }
             if (a !== b) { err.textContent = "كلمتا المرور غير متطابقتين."; return false; }
-            return a;
+            return { pw: a, old: self && !forced ? box.querySelector("#pwOld").value : null };
         }
-    }).then(async function (pw) {
-        if (!pw) return;
+    }).then(async function (v) {
+        if (!v) return;
         try {
+            if (v.old !== null && !(await SXAuth.verify(u.id, v.old, u.hash))) { toast("كلمة المرور الحالية غير صحيحة. لم يتغير شيء.", "bad", 6000); return; }
+            const fresh = await SXAuth.hash(v.pw);
             await saveUsers(function (list) {
                 const t = list.find(function (x) { return x.id === id; });
                 if (!t) return "المستخدم غير موجود (ربما حُذف من جهاز آخر).";
-                t.hash = passHash(id, pw); t.mustChange = false;
+                t.hash = fresh; t.mustChange = false;
             });
-            if (self) { me = users().find(function (x) { return x.id === id; }); lsSet("sx_session", JSON.stringify({ id: me.id, hash: me.hash, at: nowISO() })); }
+            if (self) { me = users().find(function (x) { return x.id === id; }); saveSession(); }
             toast("تم تغيير كلمة المرور. تُطبَّق على كل الأجهزة بعد المزامنة.", "ok");
             render();
         } catch (e) { toast(failMsg(e), "bad"); }
@@ -2975,19 +3071,21 @@ function editUser(id) {
             if (!/^[A-Za-z0-9_.-]{3,30}$/.test(username)) { err.textContent = "اسم المستخدم 3-30 حرفاً إنجليزياً أو رقماً."; return false; }
             if (users().some(function (x) { return x.username.toLowerCase() === username.toLowerCase() && (!u || x.id !== u.id); })) { err.textContent = "اسم المستخدم موجود."; return false; }
             const pass = u ? null : box.querySelector("#uePass").value;
-            if (!u && pass.length < 4) { err.textContent = "كلمة المرور 4 أحرف على الأقل."; return false; }
+            const weak = u ? null : SXAuth.weakness(pass, username);
+            if (weak) { err.textContent = weak; return false; }
             return { username: username, name: box.querySelector("#ueName").value.trim(), role: box.querySelector("#ueRole").value, pass: pass };
         }
     }).then(async function (v) {
         if (!v) return;
         try {
+            const nid = uid("u"), fresh = u ? null : await SXAuth.hash(v.pass);
             await saveUsers(function (list) {
                 if (list.some(function (x) { return x.username.toLowerCase() === v.username.toLowerCase() && (!u || x.id !== u.id); })) return "اسم المستخدم موجود.";
                 if (u) {
                     const t = list.find(function (x) { return x.id === u.id; });
                     if (!t) return "المستخدم غير موجود (ربما حُذف من جهاز آخر).";
                     t.username = v.username; t.name = v.name; if (!(me && u.id === me.id)) t.role = v.role;
-                } else { const nid = uid("u"); list.push({ id: nid, username: v.username, name: v.name, role: v.role, hash: passHash(nid, v.pass), mustChange: false }); }
+                } else list.push({ id: nid, username: v.username, name: v.name, role: v.role, hash: fresh, mustChange: false });
             });
             if (me) me = users().find(function (x) { return x.id === me.id; }) || me; toast("تم الحفظ", "ok"); render(); } catch (e) { toast(failMsg(e), "bad"); }
     });
@@ -3402,9 +3500,7 @@ function enterApp() {
     $("#loginScreen").classList.add("hidden");
     $("#app").classList.remove("hidden");
     go(lsGet("sx_section") || "dashboard");
-    let asked = false;
-    try { asked = sessionStorage.getItem("sx_pw_asked") === me.id; sessionStorage.setItem("sx_pw_asked", me.id); } catch (e) { /* */ }
-    if (me.mustChange && !asked) setTimeout(function () { changePassword(me.id); }, 400);
+    setTimeout(enforcePassword, 300);
     autoCloseTick();
 }
 /* الشعار الموحّد: مربع حبر وسهما التبديل وعملة ذهبية «تمّ» */
@@ -3444,10 +3540,17 @@ async function init() {
     catch (e) { console.error(e); $("#bootMsg").textContent = "خطأ في قراءة البيانات: " + e.message; return; }
     if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(function () {});
 
-    $("#loginForm").addEventListener("submit", function (e) {
+    $("#loginForm").addEventListener("submit", async function (e) {
         e.preventDefault();
-        if (login($("#loginUser").value, $("#loginPass").value)) { $("#loginPass").value = ""; enterApp(); }
-        else $("#loginError").textContent = "اسم المستخدم أو كلمة المرور غير صحيحة.";
+        const btn = $("#loginForm button[type=submit]");
+        if (btn.disabled) return;
+        btn.disabled = true;
+        try {
+            const err = await login($("#loginUser").value, $("#loginPass").value);
+            $("#loginError").textContent = err || "";
+            if (!err) { $("#loginPass").value = ""; enterApp(); }
+        } catch (er) { $("#loginError").textContent = failMsg(er); }
+        finally { btn.disabled = false; }
     });
     $("#themeBtn").addEventListener("click", toggleTheme);
     $("#syncBadge").addEventListener("click", showSyncInfo);

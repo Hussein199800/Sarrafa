@@ -299,5 +299,111 @@ check("تقريب الليرة لعدد صحيح", E.roundAmount(S, "SYP", "1395
     check("تغيّر التكلفة وحدها في يوم مقفل يُكتشف", E.snapshotDiffers(E.closeSnapshot(s0, day, S), costOnly));
 }
 
-console.log("\n" + passed + " ناجح، " + failed + " فاشل");
-process.exit(failed ? 1 : 0);
+/* ================= إصلاحات فحص 23/12/2026 (v1.2.0) ================= */
+{
+    const day = "2026-11-01";
+    const at = function (h) { return "2026-11-01T" + h + ":00:00Z"; };
+    const run = function (list, s) { return E.replay(list, s || S); };
+    const op = function (b, extra) { return Object.assign({ id: "opening", type: "opening", day: "", balances: b }, extra || {}); };
+    const cash = function (id, cur, amount, h, extra) { return Object.assign({ id: id, type: "cash", kind: "add", cur: cur, amount: String(amount), day: day, at: at(h) }, extra || {}); };
+    const e = function (id, i, o, ia, oa, h, extra) { return Object.assign({ id: id, type: "exchange", no: id, day: day, at: at(h), inCur: i, outCur: o, inAmt: String(ia), outAmt: String(oa), costMethod: "avg" }, extra || {}); };
+
+    /* 1 */
+    const cases = { "35,5": "35.5", "1500,50": "1500.5", "0,028": "0.028", "1,16": "1.16", "1،5": "1.5", "٣٥٫٥": "35.5", "١٬٢٣٤٫٥": "1234.5", "1.234,56": "1234.56", "1,234.56": "1234.56",
+        "1,000,000": "1000000", "35,500": "35500", "1234,567": "1234.567", "1 234,5": "1234.5", "-1,234": "-1234", "35.5": "35.5", "35,": "35", "1,234٫5": "1234.5" };
+    const wrong = Object.keys(cases).filter(function (k) { const p = E.parse(k); return !p || p.toFixed() !== cases[k]; });
+    check("1: الفاصلة العشرية تُقرأ صحيحة بكل أشكالها", !wrong.length, wrong.join(" | "));
+    const ambiguous = ["1,23,4", "1.2.3", "12,3456,789", "1,,5", "35,5,", "1,234.5,6", "abc", "1٫2٫3", ",", "."].filter(function (k) { return E.parse(k) !== null; });
+    check("1: النص الملتبس يُرفض ولا يُخمَّن", !ambiguous.length, ambiguous.join(" | "));
+
+    /* 2 */
+    ["", "0", undefined, "-5"].forEach(function (u) {
+        const st = run([op({ TRY: { qty: "3850", unitCost: u } }), e("a", "USD", "TRY", 100, 3850, "10")]);
+        check("2: رصيد افتتاحي بتكلفة «" + u + "» يُحسب بالسعر المرجعي لا بصفر", near(st.results.a.profit, 0) && st.warnings.some(function (w) { return w.kind === "opening-cost"; }), st.results.a.profit.toFixed(4));
+    });
+
+    /* 3 */
+    const count = { id: "k", type: "count", no: "K-1", settled: true, day: day, at: at("12"), lines: [{ cur: "USD", recorded: "900", actual: "890", diff: "-10" }] };
+    const base = op({ USD: { qty: "1000", unitCost: "1" } });
+    const c1 = run([base, e("a", "SYP", "USD", 11100, 100, "10"), count]), c2 = run([base, e("a", "SYP", "USD", 11100, 110, "10"), count]), c3 = run([base, count]);
+    check("3: بعد تعديل أو حذف عملية قبل الجرد يبقى الرصيد = المعدود", c1.curs.USD.qty.eq(890) && c2.curs.USD.qty.eq(890) && c3.curs.USD.qty.eq(890));
+    check("3: تنبيه عند اختلاف الفرق المحفوظ فقط", !c1.warnings.length && c2.warnings.some(function (w) { return w.kind === "count-drift" && w.live.isZero(); }) && c2.results.k.drift === true);
+    const k0 = Object.assign({}, count, { id: "k0", settled: false }), k1 = Object.assign({}, count, { id: "k1", at: at("15"), fromCount: "k0" });
+    const later = [base, e("a", "SYP", "USD", 11100, 110, "10"), k0, cash("m", "USD", 50, "13"), k1];
+    check("3: التسوية اللاحقة تأخذ الفرق عند لحظة العدّ لا الرصيد الحالي", run(later).curs.USD.qty.eq(940), run(later).curs.USD.qty.toFixed());
+    const legacy = { id: "k", type: "count", settled: true, day: day, at: at("12"), lines: [{ cur: "USD", diff: "-10" }] };
+    check("3: سجل قديم بلا «الفعلي» يبقى على فرقه المحفوظ", run([base, legacy]).curs.USD.qty.eq(990));
+
+    /* 4 */
+    const neg = run([base, e("a", "USD", "TRY", 100, 3900, "10"), cash("m", "TRY", 3901, "11", { unitCost: "0.03" })]);
+    check("4: متوسط التكلفة بعد تغطية رصيد سالب = تكلفة المضاف", neg.curs.TRY.qty.eq(1) && near(neg.curs.TRY.book, "0.03"), neg.curs.TRY.book.toFixed(6));
+    check("4: فرق التغطية بند مستقل خارج الربح", !neg.days[day].coverage.isZero() && E.adjustments(neg.days[day]).eq(neg.days[day].coverage) && E.identity(neg).ok);
+    const part = run([base, e("a", "USD", "TRY", 100, 3900, "10"), cash("m", "TRY", 1000, "11", { unitCost: "0.05" })]);
+    check("4: التغطية الجزئية تُبقي المتوسط السابق", part.curs.TRY.qty.eq(-2900) && near(part.curs.TRY.book.div(part.curs.TRY.qty), new D(1).div("38.5")) && E.identity(part).ok);
+
+    /* 5 */
+    const old = [op({ USD: { qty: "1000" }, SYP: { qty: "100000", unitCost: "0.009" } }), e("a", "TRY", "USD", 385, 9, "10", { refRates: { TRY: "38.5", SYP: "111" } }), e("b", "TRY", "USD", 385, 9, "11")];
+    const S2 = settings(); S2.rates["USD/TRY"] = { buy: "50", sell: "52" };
+    check("5: تغيير الأسعار لا يغيّر أرباح العمليات القديمة", run(old).results.a.profit.eq(1) && run(old, S2).results.a.profit.eq(1));
+    check("5: عملية قديمة بلا أسعار محفوظة تأخذ أسعار أقرب سجل", run(old, S2).results.b.profit.eq(1));
+    check("5: رصيد افتتاحي بلا تكلفة لا يتبدل مع أسعار اليوم", near(E.identity(run([op({ TRY: { qty: "385", unitCost: "0" } }), old[1]], S2)).opening, 10));
+
+    /* 6 */
+    const clean = E.checkRates(S, S.rates, S.rates);
+    check("6: الأسعار المتسقة بلا أخطاء ولا تحذيرات", !clean.errors.length && !clean.warnings.length, JSON.stringify(clean));
+    const kinds = function (over, prev) { return E.checkRates(S, Object.assign({}, S.rates, over), prev); };
+    const tri = kinds({ "TRY/SYP": { buy: "3.6", sell: "3.7" } });
+    check("6: تركي/سوري لا يتفق مع الدولار ← تحذير وفرصة مراجحة", tri.warnings.some(function (w) { return w.kind === "triangle" && w.pair === "TRY/SYP" && near(w.reference, "2.8831", "0.0001"); }) && tri.warnings.some(function (w) { return w.kind === "arbitrage"; }));
+
+    /* 7 */
+    check("7: شراء ≥ بيع خطأ", kinds({ "USD/SYP": { buy: "112", sell: "110" } }).errors[0].pair === "USD/SYP" && kinds({ "USD/SYP": { buy: "111", sell: "111" } }).errors.length === 1);
+    check("7: قفزة عن السعر المحفوظ (355 بدل 35.5) تُنبَّه", kinds({ "USD/TRY": { buy: "355", sell: "390" } }, S.rates).warnings.some(function (w) { return w.kind === "jump" && w.pair === "USD/TRY"; }));
+    const lv = function (i, o, r, s) { return E.checkExchangeRate(s || S, i, o, r).level; };
+    check("7: انحراف سعر العملية: عادي ثم تحذير ثم منع", lv("USD", "TRY", "38") === "ok" && lv("USD", "TRY", "44") === "warn" && lv("USD", "TRY", "380") === "block" && lv("USD", "TRY", "3.8") === "block" && lv("EUR", "TRY", "44.5") === "ok");
+    check("7: حد الانحراف قابل للضبط", lv("USD", "TRY", "44", settings({ maxRateDev: "20" })) === "ok");
+
+    /* 8 */
+    check("8: التقريب حسب منازل كل عملة", E.roundAmount(S, "SYP", "10.5").eq(11) && E.roundAmount(S, "TRY", "1.005").eq("1.01") && E.roundAmount(S, "USD", new D(10).div(3)).toFixed() === "3.33");
+
+    /* 9 */
+    const w = run([op({ USD: { qty: "1000" }, TRY: { qty: "3850", unitCost: "0.02" } }), { id: "w", type: "withdrawal", day: day, at: at("12"), cur: "TRY", amount: "385", usdValue: "10" }]);
+    check("9: فرق قيمة السحب عن تكلفته مسجل بنداً مستقلاً", near(w.days[day].withdrawFx, "2.3") && near(E.withdrawable(w.days[day]), -10) && E.identity(w).ok);
+    /* دفاتر عشوائية بكل أنواع الحركات (ومنها أرصدة سالبة) */
+    let x = 11, broken = 0;
+    const rnd = function (n) { x = (x + 0x6D2B79F5) | 0; let t = Math.imul(x ^ (x >>> 15), 1 | x); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) % n; };
+    const C = ["SYP", "USD", "TRY", "EUR"];
+    for (let t = 0; t < 60; t++) {
+        const L = [op({ SYP: { qty: "90000", unitCost: "0.009" }, USD: { qty: "900" }, TRY: { qty: "9000", unitCost: t % 3 ? "0.026" : "" }, EUR: { qty: "300", unitCost: "1.1" } })];
+        for (let i = 0; i < 50; i++) {
+            const a = C[rnd(4)], b = C[(C.indexOf(a) + 1 + rnd(3)) % 4], k = rnd(10), h = { day: "2026-11-0" + (1 + (i / 10 | 0)), at: "T" + (100 + i) };
+            if (k < 4) L.push(e("r" + i, a, b, 1 + rnd(900), 1 + rnd(900), "10", Object.assign(h, rnd(4) ? {} : { costMethod: "manual", manualUnitCost: "0.4" })));
+            else if (k < 7) L.push(cash("r" + i, a, 1 + rnd(900), "10", Object.assign(h, { kind: ["add", "add", "withdraw", "zero", "replace"][rnd(5)], target: String(rnd(2000)), unitCost: rnd(2) ? "0.7" : "" }, rnd(3) ? {} : { extraAmt: "5", extraCur: b, extraClass: ["income", "capital", "costadj"][rnd(3)], extraUnitCost: "0.5", nonCash: !rnd(2) })));
+            else if (k === 7) L.push(Object.assign({ id: "r" + i, type: "withdrawal", cur: a, amount: String(1 + rnd(90)), usdValue: "3" }, h));
+            else if (k === 8) L.push(Object.assign({ id: "r" + i, type: "costadj", cur: a, unitCost: "0.6" }, h));
+            else L.push(Object.assign({ id: "r" + i, type: "count", settled: true, lines: [{ cur: a, actual: String(rnd(2000)), diff: "7" }] }, h));
+        }
+        if (!E.identity(run(L)).ok) broken++;
+    }
+    check("9: الصندوق = رأس المال + الأرباح + التسويات + الجرد − السحوبات في 3000 حركة عشوائية", broken === 0, broken);
+
+    /* 10 */
+    check("10: اتجاه السعر واحد: 1 دولار = 38 تركي، 1 تركي = 2.8 سوري", E.pairOf(S, "TRY", "USD").key === "USD/TRY" && E.pairOf(S, "SYP", "TRY").key === "TRY/SYP" &&
+        E.computeOut(S, "USD", "TRY", "100", "38").eq(3800) && E.computeOut(S, "TRY", "USD", "3900", "39").eq(100) && E.computeOut(S, "TRY", "SYP", "100", "2.8").eq(280) && E.computeOut(S, "SYP", "TRY", "290", "2.9").eq(100));
+    check("10: السعر والتكلفة المقلوبان يُكشفان", E.checkExchangeRate(S, "USD", "TRY", new D(1).div("38.5")).inverted && E.checkExchangeRate(S, "TRY", "SYP", "0.35").inverted && E.checkUnitCost(S, "TRY", "38.5").inverted && E.checkUnitCost(S, "TRY", "0.026").level === "ok");
+}
+
+/* 11: كلمات المرور */
+(async function () {
+    const A = require("../auth.js"), nodeCrypto = require("crypto");
+    check("11: SHA-256 يطابق المرجع", A.sha256("سرّي 123") === nodeCrypto.createHash("sha256").update("سرّي 123").digest("hex"));
+    const h1 = await A.hash("كلمة-سر9"), h2 = await A.hash("كلمة-سر9");
+    check("11: ملح عشوائي: الكلمة نفسها لا تعطي التجزئة نفسها", h1 !== h2 && /^pbkdf2\$150000\$/.test(h1));
+    check("11: التحقق يقبل الصحيحة ويرفض الخاطئة", await A.verify("u", "كلمة-سر9", h1) && !(await A.verify("u", "كلمة-سر8", h1)));
+    check("11: التجزئة القديمة ما زالت تفتح الحساب", A.isLegacy(A.legacyHash("u-admin", "1234")) && await A.verify("u-admin", "1234", A.legacyHash("u-admin", "1234")));
+    const ref = nodeCrypto.pbkdf2Sync("abc", Buffer.from("00ff10", "hex"), 1000, 32, "sha256").toString("hex");
+    check("11: البديل دون WebCrypto يعطي النتيجة نفسها", await A.derive("abc", "00ff10", 1000, true) === ref && await A.derive("abc", "00ff10", 1000) === ref);
+    check("11: 1234 والكلمات السهلة مرفوضة", A.weakness("1234") && A.weakness("123456") && A.weakness("aaaaaa") && A.weakness("manager1", "manager1") && !A.weakness("Halab-2026"));
+
+    console.log("\n" + passed + " ناجح، " + failed + " فاشل");
+    process.exit(failed ? 1 : 0);
+})();

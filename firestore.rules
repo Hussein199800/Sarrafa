@@ -1,15 +1,56 @@
 rules_version = '2';
 // قواعد أمان Firestore لنظام الصرافة الذكي.
-// فقط حسابات Google المذكورة بريدها هنا تستطيع القراءة والكتابة.
-// إضافة شخص جديد = إضافة بريده إلى القائمة ثم Publish (بدون تغيير في الكود).
+//
+// إضافة شخص = إضافة بريد Google الخاص به إلى إحدى القوائم الثلاث ثم Publish (بلا تغيير في الكود):
+//   managers : كل شيء، عدا الحذف النهائي وتعديل سجل التدقيق.
+//   cashiers : قراءة + إضافة عمليات صرافة وجرد بلا تسوية وسجل تدقيق فقط (لا أسعار ولا صندوق ولا إعدادات).
+//   viewers  : قراءة فقط.
+// ملاحظة: كلمة مرور الصرّاف يغيّرها المدير، لأنها محفوظة ضمن سجل الإعدادات.
 service cloud.firestore {
   match /databases/{database}/documents {
+
+    function email() { return request.auth.token.email; }
+    function verified() { return request.auth != null && request.auth.token.email_verified == true; }
+    function isManager() { return verified() && email() in ["husseintaweel1@gmail.com"]; }
+    function isCashier() { return verified() && email() in []; }
+    function isViewer()  { return verified() && email() in []; }
+
     match /workspaces/{ws}/records/{id} {
-      allow read, write: if request.auth != null
-        && request.auth.token.email_verified == true
-        && request.auth.token.email in [
-          "husseintaweel1@gmail.com"
-        ];
+
+      // شكل الوثيقة: {id, json, updatedAt, deleted, syncedAt} ووقت المزامنة من الخادم فقط
+      function validDoc() {
+        let d = request.resource.data;
+        return d.keys().hasOnly(["id", "json", "updatedAt", "deleted", "syncedAt"])
+          && d.keys().hasAll(["id", "json", "updatedAt", "deleted", "syncedAt"])
+          && d.id is string && d.id.replace('/', '_') == id
+          && d.json is string && d.json.size() < 900000
+          && d.json.matches('^\\{.*"type":"[a-z]+".*\\}$')
+          && d.updatedAt is string
+          && d.deleted is bool
+          && d.syncedAt == request.time;
+      }
+      // إعادة رفع السجل نفسه دون تغيير (تحدث عند إعادة تفعيل المزامنة)
+      function unchanged() { return request.resource.data.json == resource.data.json; }
+      function jsonHas(t) { return request.resource.data.json.matches('.*"type":"' + t + '".*'); }
+      function onlyType(t) {
+        // مفتاح type واحد فقط، حتى لا يُخفى نوع آخر خلفه
+        return jsonHas(t) && !request.resource.data.json.matches('.*"type":".*"type":".*');
+      }
+
+      allow read: if isManager() || isCashier() || isViewer();
+
+      allow create: if validDoc() && (isManager()
+        || (isCashier() && request.resource.data.deleted == false && (
+             onlyType('exchange') || onlyType('audit')
+             || (onlyType('count') && !request.resource.data.json.matches('.*"settled":true.*')))));
+
+      // سجل التدقيق لا يُعدَّل بعد كتابته، ولا يُستبدل نوع سجل موجود به
+      allow update: if validDoc() && (
+        ((isManager() || isCashier()) && unchanged())
+        || (isManager() && !resource.data.json.matches('.*"type":"audit".*')));
+
+      // لا حذف نهائياً لأحد: الحذف في النظام منطقي (deleted = true)
+      allow delete: if false;
     }
   }
 }
