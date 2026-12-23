@@ -1,7 +1,7 @@
 /* عامل الخدمة: يحفظ ملفات النظام ليعمل دون إنترنت بعد أول فتح.
    الاستراتيجية: الشبكة أولاً (لتصل التحديثات)، ثم النسخة المحفوظة عند انقطاع الاتصال. */
 const CACHE = "smart-exchange-v4";
-const FILES = ["./", "index.html", "style.css", "script.js", "engine.js", "auth.js", "xlsx-lite.js", "vendor/decimal.js", "manifest.webmanifest", "icon.svg",
+const FILES = ["./", "index.html", "style.css", "script.js", "engine.js", "auth.js", "art.js", "xlsx-lite.js", "vendor/decimal.js", "manifest.webmanifest", "icon.svg",
     "vendor/fonts/fonts.css", "vendor/fonts/tabler.woff2",
     "vendor/fonts/readex-ar.woff2", "vendor/fonts/readex-la.woff2", "vendor/fonts/readex-lx.woff2"];
 self.addEventListener("install", function (e) {

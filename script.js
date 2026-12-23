@@ -116,7 +116,7 @@ function rateIssuesHTML(list, s) {
 }
 /* يعيد true إن كانت الأسعار سليمة أو أكّدها المستخدم */
 async function confirmRates(s, rates, prev) {
-    const c = E.checkRates(s, rates, prev);
+    const c = E.checkRates(uiS(s), rates, prev);
     if (c.errors.length) { toast("سعر الشراء يجب أن يكون أقل من سعر البيع في: " + c.errors.map(function (x) { return esc(x.pair); }).join("، "), "bad", 7000); return false; }
     if (!c.warnings.length) return true;
     return confirmBox("راجع الأسعار قبل الحفظ", "<p>وجدنا فروقاً كبيرة:</p>" + rateIssuesHTML(c.warnings, s), "الأسعار صحيحة، احفظ");
@@ -134,7 +134,7 @@ async function confirmCost(code, unitCost) {
     return !h || confirmBox("تأكد من سعر التكلفة", h, "التكلفة صحيحة");
 }
 
-/* سعر الزوج بالنسبة للدولار بصيغة مفهومة: «ل.س لكل 1$» أو «$ لكل 1€» */
+/* سعر الزوج بالنسبة للدولار بصيغة مفهومة: «ل.س لكل 1$» */
 function costOrient(code) {
     const p = E.pairOf(S, S.base, code);
     return { usdIsBase: p.base === S.base, label: p.base === S.base ? sym(code) + " لكل 1\u00a0" + sym(S.base) : sym(S.base) + " لكل 1\u00a0" + sym(code) };
@@ -243,8 +243,7 @@ function defaultSettings() {
         currencies: [
             { code: "SYP", name: "الليرة السورية الجديدة", symbol: "ل.س", decimals: 0, strength: 1, enabled: true },
             { code: "USD", name: "الدولار الأمريكي", symbol: "$", decimals: 2, strength: 3, enabled: true },
-            { code: "TRY", name: "الليرة التركية", symbol: "₺", decimals: 2, strength: 2, enabled: true },
-            { code: "EUR", name: "اليورو", symbol: "€", decimals: 2, strength: 4, enabled: true }
+            { code: "TRY", name: "الليرة التركية", symbol: "₺", decimals: 2, strength: 2, enabled: true }
         ],
         refOverride: {},
         costMethod: "avg", rounding: "half-up", valuation: "reference",
@@ -262,6 +261,13 @@ function effectiveSettings(map) {
     });
     return s;
 }
+/* عملات أُلغيت من النظام (قرار المستخدم 23/12/2026): لا تظهر في أي شاشة. سجلاتها القديمة تبقى محفوظة وتُحسب كما هي،
+   وإن بقي لها رصيد فعلي تظهر فقط حتى يُصرف أو يُصفّر، لكي لا يختفي مال من الصندوق. */
+const RETIRED = ["EUR"];
+function isGone(code) { const x = ST && ST.curs[code]; return RETIRED.indexOf(code) >= 0 && !(x && !x.qty.isZero()); }
+function curs(s) { return E.enabledCurrencies(s).filter(function (c) { return !isGone(c.code); }); }
+function uiS(s) { return Object.assign({}, s, { currencies: s.currencies.filter(function (c) { return !isGone(c.code); }) }); }
+function uiPairs(s) { return E.allPairs(uiS(s)); }
 function recompute() {
     S = effectiveSettings();
     ST = E.replay(Array.from(records.values()), S);
@@ -406,7 +412,8 @@ function modal(html, opts) {
         });
         if (opts.onOpen) opts.onOpen(box);
         const f = box.querySelector("[autofocus], input, select, textarea, button.primary");
-        if (f) setTimeout(function () { f.focus(); }, 30);
+        /* لا نسحب التركيز من حقل بدأ المستخدم الكتابة فيه */
+        if (f) setTimeout(function () { if (!box.contains(document.activeElement)) f.focus(); }, 30);
     });
 }
 function confirmBox(title, body, okText, danger) {
@@ -607,7 +614,11 @@ function go(sec) {
     const sub = tab === "more" && sec !== "more";
     $("#backBtn").classList.toggle("hidden", !sub);
     $("#topTitle").textContent = sub ? SECTION_NAMES[sec] : "نظام الصرافة الذكي";
+    $("#tabbar").style.setProperty("--i", $$("#tabbar [data-sec]").findIndex(function (b) { return b.dataset.sec === tab; }));
     render();
+    /* دخول هادئ للقسم الجديد */
+    const main = $("#main");
+    main.classList.remove("enter"); void main.offsetWidth; main.classList.add("enter");
     window.scrollTo(0, 0);
 }
 function render() {
@@ -670,6 +681,7 @@ function renderTop() {
     $("#moreBadge").classList.toggle("hidden", !alerts);
     $("#moreBadge").textContent = alerts ? String(alerts) : "";
     renderSyncBadge();
+    document.body.className = document.body.className.replace(/\bs-\S+/g, "").trim() + " s-" + ui.section; /* نغمة القسم */
 }
 const TAB_OF = { dashboard: "dashboard", exchange: "exchange", log: "log", cashbox: "cashbox", more: "more" };
 const SECTION_NAMES = {
@@ -682,12 +694,17 @@ const SECTION_ICONS = {
     pnl: "trending-up", close: "lock", register: "notebook", withdraw: "moneybag", costs: "scale", count: "clipboard-check", pcount: "report-money", reports: "report-analytics", settings: "settings", more: "dots-circle-horizontal"
 };
 function pageHead(title, sub, actions) {
-    return '<div class="page-title"><span class="page-icon"><i class="ti ti-' + (SECTION_ICONS[ui.section] || "coins") + '"></i></span>' +
+    return '<div class="page-title"><span class="page-art" aria-hidden="true">' + SXArt.mini(ui.section) + "</span>" +
         '<div class="page-text"><h2>' + esc(title) + "</h2>" + (sub ? "<p>" + sub + "</p>" : "") + "</div>" +
         (actions ? '<div class="row">' + actions + "</div>" : "") + "</div>";
 }
 function curOptions(selected, onlyEnabled) {
-    return (onlyEnabled === false ? S.currencies : E.enabledCurrencies(S)).map(function (c) {
+    /* العملة الملغاة لا تُستلم من جديد؛ وتبقى خياراً فقط إن كانت محددة في سجل قديم أو لها رصيد */
+    return S.currencies.filter(function (c) {
+        if (c.code === selected) return true;
+        if (isGone(c.code) || (onlyEnabled === "in" && RETIRED.indexOf(c.code) >= 0)) return false;
+        return onlyEnabled === false || c.enabled;
+    }).map(function (c) {
         return '<option value="' + esc(c.code) + '"' + (c.code === selected ? " selected" : "") + ">" + esc(c.name) + " (" + esc(c.code) + ")</option>";
     }).join("");
 }
@@ -711,10 +728,13 @@ function globalAlerts() {
     if (stale.length) out.push('<div class="alert warn"><b>نتائج غير معتمدة:</b> تغيّرت نتائج أيام مقفلة بعد إقفالها (' + stale.map(fmtDay).join("، ") + '). أعد اعتمادها من صفحة «إقفال اليوم».</div>');
     const reopened = byType("close").filter(function (c) { return c.status === "reopened"; });
     if (reopened.length) out.push('<div class="alert warn">أيام معاد فتحها بانتظار إعادة الإقفال: ' + reopened.map(function (c) { return fmtDay(c.day); }).join("، ") + "</div>");
-    const missing = E.enabledCurrencies(S).filter(function (c) { return !ST.refs[c.code]; });
+    RETIRED.filter(function (k) { return !isGone(k); }).forEach(function (k) {
+        out.push('<div class="alert warn"><b>أُلغيت عملة ' + esc(curName(k)) + ":</b> بقي منها في الصندوق " + fmtCur(ST.curs[k].qty, k) + ". سلّمها في عملية صرافة أو صفّرها من «الصندوق»، فتختفي من كل الشاشات.</div>");
+    });
+    const missing = curs(S).filter(function (c) { return !ST.refs[c.code]; });
     if (missing.length) out.push('<div class="alert warn">لا يوجد سعر تقييم مرجعي لـ: ' + missing.map(function (c) { return esc(c.name); }).join("، ") + ' — أدخل أسعار زوجها مع الدولار في «أسعار الصرف».</div>');
     const past = unclosedDays(E.addDays(clockDay(), -1)).filter(function (d) { return !closeOf(d); });
-    if (past.length && S.closeMode === "manual") out.push('<div class="alert info">أيام سابقة غير مقفلة: ' + past.map(fmtDay).join("، ") + "</div>");
+    if (past.length && S.closeMode === "manual") out.push('<div class="alert info">أيام سابقة غير مقفلة: ' + (past.length > 3 ? past.length + " يوماً، من " + fmtDay(past[0]) + " إلى " + fmtDay(past[past.length - 1]) : past.map(fmtDay).join("، ")) + "</div>");
     return out.join("");
 }
 
@@ -729,6 +749,7 @@ function renderSetup(main) {
     }
     if (!setupDraft) {
         const s = clone(settingsRec());
+        s.currencies = s.currencies.filter(function (c) { return !isGone(c.code); });
         setupDraft = { step: 1, currencies: s.currencies, rates: clone(S.rates || {}), opening: {} };
         s.currencies.forEach(function (c) { setupDraft.opening[c.code] = { qty: "", rate: c.code === "USD" ? "1" : "" }; });
     }
@@ -738,7 +759,7 @@ function renderSetup(main) {
         '<div class="steps">' + steps.map(function (t, i) { return '<span class="' + (i + 1 === d.step ? "on" : "") + '">' + (i + 1) + ". " + t + "</span>"; }).join("") + "</div>";
 
     if (d.step === 1) {
-        html += '<div class="card"><h3>العملات</h3><p class="muted small">العملة الرسمية في العرض: الليرة السورية الجديدة، ثم الدولار، ثم الليرة التركية، ثم اليورو (اختياري). الدولار هو عملة القياس المحاسبي للأرباح ولا يمكن تعطيله.</p>' +
+        html += '<div class="card"><h3>العملات</h3><p class="muted small">العملة الرسمية في العرض: الليرة السورية الجديدة، ثم الدولار، ثم الليرة التركية. الدولار هو عملة القياس المحاسبي للأرباح ولا يمكن تعطيله.</p>' +
             '<div class="table-wrap"><table><thead><tr><th>مفعّلة</th><th>الاسم</th><th>الرمز (Code)</th><th>العلامة</th><th>المنازل العشرية</th><th>القوة في التسعير</th></tr></thead><tbody>' +
             d.currencies.map(function (c, i) {
                 const fixed = c.code === "USD" || c.code === "SYP";
@@ -749,20 +770,20 @@ function renderSetup(main) {
                     '<td><input data-c="decimals" data-i="' + i + '" value="' + c.decimals + '" class="num-in" style="width:70px"></td>' +
                     '<td><input data-c="strength" data-i="' + i + '" value="' + c.strength + '" class="num-in" style="width:70px"></td></tr>';
             }).join("") + "</tbody></table></div>" +
-            '<p class="muted small">«القوة في التسعير» تحدد اتجاه السعر: العملة الأقوى تكون أساس الزوج (مثلاً 1 دولار = 112 ليرة، و1 يورو = 1.16 دولار).</p></div>' +
+            '<p class="muted small">«القوة في التسعير» تحدد اتجاه السعر: العملة الأقوى تكون أساس الزوج (مثلاً 1 دولار = 112 ليرة).</p></div>' +
             '<div class="row"><button class="btn primary big" data-act="s-next">التالي</button><span class="spacer"></span>' +
             '<button class="btn" data-act="s-sync">لدي بيانات على جهاز آخر (المزامنة)</button><button class="btn" data-act="s-restore">استعادة نسخة احتياطية</button></div>';
     } else if (d.step === 2) {
         const tmp = Object.assign({}, S, { currencies: d.currencies });
         html += '<div class="card"><h3>أسعار الشراء والبيع</h3><p class="muted small">سعر الشراء: حين يستلم الصراف العملة الأساس من الزبون. سعر البيع: حين يسلّمها. أسعار أزواج الدولار مطلوبة لأنها تحدد سعر التقييم المرجعي.</p>' +
-            ratesTable(E.allPairs(tmp), d.rates, tmp, true) + "</div>" +
+            ratesTable(uiPairs(tmp), d.rates, tmp, true) + "</div>" +
             '<div class="row"><button class="btn" data-act="s-back">السابق</button><button class="btn primary big" data-act="s-next">التالي</button></div>';
     } else {
         const tmp = Object.assign({}, S, { currencies: d.currencies, rates: d.rates });
         const refs = E.refRates(tmp);
         html += '<div class="card"><h3>الرصيد الافتتاحي وتكلفته</h3><p class="muted small">أدخل الرصيد الموجود فعلاً لكل عملة وتكلفته (بالسعر الذي اشتريته به). يمكن إدخال صفر. تكلفة الدولار = 1 دائماً.</p>' +
             '<div class="table-wrap"><table><thead><tr><th>العملة</th><th>الرصيد الافتتاحي</th><th>متوسط التكلفة</th><th>تكلفة الوحدة بالدولار</th><th>القيمة الإجمالية بالدولار</th></tr></thead><tbody>' +
-            E.enabledCurrencies(tmp).map(function (c) {
+            curs(tmp).map(function (c) {
                 const o = d.opening[c.code] || (d.opening[c.code] = { qty: "", rate: "" });
                 const orient = E.pairOf(tmp, "USD", c.code).base === "USD" ? c.symbol + " لكل 1 $" : "$ لكل 1 " + c.symbol;
                 const suggest = refs[c.code] ? (E.pairOf(tmp, "USD", c.code).base === "USD" ? refs[c.code] : E.ONE.div(refs[c.code])) : null;
@@ -791,7 +812,7 @@ function renderSetup(main) {
     function calcOpening() {
         const tmp = Object.assign({}, S, { currencies: d.currencies, rates: d.rates });
         let total = E.ZERO;
-        E.enabledCurrencies(tmp).forEach(function (c) {
+        curs(tmp).forEach(function (c) {
             const o = d.opening[c.code];
             const q = E.parse(o.qty) || E.ZERO;
             let unit = null;
@@ -843,7 +864,7 @@ function renderSetup(main) {
             const tmp = Object.assign({}, S, { currencies: d.currencies, rates: d.rates });
             const balances = {};
             let costWarn = "";
-            for (const c of E.enabledCurrencies(tmp)) {
+            for (const c of curs(tmp)) {
                 const o = d.opening[c.code];
                 const q = o.qty === "" ? E.ZERO : E.parse(o.qty);
                 if (q === null) { $("#setupErr").textContent = "رصيد غير صالح لـ " + c.name; return; }
@@ -887,11 +908,19 @@ function sumDays(filterFn) {
     });
     return t;
 }
+/* رسم الصندوق: ارتفاع كل عمود = حصة العملة من القيمة الدفترية */
+function vaultArt() {
+    const list = curs(S).slice(0, 4).map(function (c) { const x = ST.curs[c.code]; return { c: c, v: x && x.book.gt(0) ? x.book : E.ZERO }; });
+    const total = list.reduce(function (t, x) { return t.plus(x.v); }, E.ZERO);
+    const shares = list.map(function (x) { return { code: x.c.code, name: x.c.name, sym: x.c.code === "SYP" ? "ل.س" : x.c.symbol || x.c.code, pct: total.gt(0) ? numOut(x.v.div(total).times(100), 0) : 0 }; });
+    return SXArt.vault(shares, "توزيع قيمة الصندوق: " + shares.map(function (x) { return x.name + " " + x.pct + "%"; }).join("، ")) +
+        '<ul class="shares">' + shares.map(function (x) { return '<li class="t-' + esc(x.code) + '"><i></i>' + esc(x.code) + ' <b class="num">' + x.pct + "%</b></li>"; }).join("") + "</ul>";
+}
 function curCard(c) {
     const st = ST.curs[c.code] || { qty: E.ZERO, book: E.ZERO, nonCash: E.ZERO };
     const avg = st.qty.gt(0) ? st.book.div(st.qty) : null;
     const cash = E.cashOf(st);
-    return '<div class="kpi cur-card' + (cash.lt(0) ? " negative" : "") + '"><span class="code">' + esc(c.code) + '</span><div class="label">' + esc(c.name) + "</div>" +
+    return '<div class="kpi cur-card t-' + esc(c.code) + (cash.lt(0) ? " negative" : "") + '"><span class="code">' + esc(c.code) + '</span><div class="label">' + esc(c.name) + "</div>" +
         '<div class="value ' + (cash.lt(0) ? "neg" : "") + '">' + fmtCur(cash, c.code) + "</div>" +
         (st.nonCash.isZero() ? "" : '<div class="sub">+ رصيد غير نقدي: ' + fmtCur(st.nonCash, c.code) + "</div>") +
         (c.code === S.base ? "" : '<div class="sub">التكلفة: ' + (avg ? esc(fmtCostRate(avg, c.code)) : "—") + "</div>") +
@@ -954,29 +983,32 @@ function renderDashboard(main) {
         const m = sumDays(function (k) { return k.slice(0, 7) === ym; });
         months.push({ label: monthName(ym), short: ym.slice(5), value: numOut(E.realized(m)) });
     }
-    const curCounts = E.enabledCurrencies(S).map(function (c) { return { label: c.name, short: c.code, value: all.curCount[c.code] || 0 }; });
+    const curCounts = curs(S).map(function (c) { return { label: c.name, short: c.code, value: all.curCount[c.code] || 0 }; });
     const fmtUsd = function (v) { return fmt(v, 2) + " $"; };
 
     const chip = function (label, val, c) { return '<span class="hero-chip ' + (c || "") + '"><small>' + label + "</small><b>" + val + "</b></span>"; };
-    main.innerHTML = '<section class="hero"><div class="hero-top"><h2>صافي أرباح اليوم</h2><span class="hero-day">' + fmtDay(today) + "</span></div>" +
+    const quick = function (sec, sub) { return '<button type="button" class="quick s-' + sec + '" data-go="' + sec + '"><span class="l-ic"><i class="ti ti-' + SECTION_ICONS[sec] + '"></i></span><span class="l-txt"><b>' + SECTION_NAMES[sec] + "</b><small>" + sub + "</small></span></button>"; };
+    /* ترتيب الأولويات: ربح اليوم والأرصدة ← ما يحتاج إجراءً ← الأرباح ← الاختصارات ← الرسوم */
+    main.innerHTML = '<div class="bento"><section class="hero"><div class="hero-text"><div class="hero-top"><h2>صافي أرباح اليوم</h2><span class="hero-day">' + fmtDay(today) + "</span></div>" +
         '<div class="hero-value ' + cls(net) + '">' + (dispRate() ? fmtCur(net.times(dispRate()), S.display) : fmtUSD(net)) + "</div>" +
         (dispRate() ? '<div class="hero-sub">' + fmtUSD(net) + "</div>" : "") +
         '<div class="hero-chips">' + chip("أرباح", fmtUSD(a.profit), "pos") + chip("خسائر", fmtUSD(a.loss), "neg") + (a.income.isZero() ? "" : chip("رسوم وإضافات", fmtUSD(a.income), "pos")) + chip("العمليات", a.count) + "</div>" +
-        (can("exchange") ? '<button class="btn hero-cta big" data-go="exchange"><i class="ti ti-arrows-exchange"></i>عملية صرافة جديدة</button>' : "") + "</section>" +
+        (can("exchange") ? '<button class="btn hero-cta big" data-go="exchange"><i class="ti ti-arrows-exchange"></i>عملية صرافة جديدة</button>' : "") + '</div><div class="hero-art">' + vaultArt() + "</div></section>" +
+        '<section class="bal-col" aria-label="أرصدة الصندوق"><h3 class="sec-title">أرصدة الصندوق</h3>' + curs(S).map(curCard).join("") + "</section></div>" +
         globalAlerts() +
-        '<h3 class="sec-title"><i class="ti ti-wallet"></i>أرصدة الصندوق</h3><div class="grid g4 keep2 dash">' + E.enabledCurrencies(S).map(curCard).join("") + "</div>" +
-        '<h3 class="sec-title"><i class="ti ti-trending-up"></i>الأرباح</h3><div class="grid g4 keep2 dash">' +
+        '<h3 class="sec-title">الأرباح</h3><div class="grid g4 keep2 dash">' +
         '<div class="kpi gold"><div class="label">المتاح للسحب</div><div class="value">' + money(available) + '</div><div class="sub">سُحب ' + fmtUSD(withdrawn) + "</div></div>" +
         '<div class="kpi profit"><div class="label">هذا الشهر</div><div class="value">' + money(E.realized(month)) + '</div><div class="sub">' + month.count + " عملية</div></div>" +
         '<div class="kpi profit"><div class="label">الإجمالي التراكمي</div><div class="value">' + money(E.realized(all)) + '</div><div class="sub">' + all.count + " عملية</div></div>" +
         '<div class="kpi info"><div class="label">غير محققة</div><div class="value">' + money(unreal.total) + '</div><div class="sub">بالسعر المرجعي، ليست ربحاً</div></div></div>' +
-        (last ? '<div class="card last-op"><span class="l-ic c-green"><i class="ti ti-history"></i></span><div><small>آخر عملية <span class="ltr">' + esc(last.no) + "</span> · " + esc(fmtDateTime(last.at)) + "</small><b>استلام " + fmtCur(last.inAmt, last.inCur) + " · تسليم " + fmtCur(last.outAmt, last.outCur) + "</b></div></div>" : "") +
+        '<h3 class="sec-title">اختصارات</h3><div class="quicks">' + quick("rates", "الشراء والبيع") + quick("count", "الفعلي مقابل المسجل") + quick("close", "ترحيل النتيجة") + quick("reports", "طباعة وExcel") + "</div>" +
+        (last ? '<div class="card last-op"><span class="l-ic s-log"><i class="ti ti-history"></i></span><div><small>آخر عملية <span class="ltr">' + esc(last.no) + "</span> · " + esc(fmtDateTime(last.at)) + "</small><b>استلام " + fmtCur(last.inAmt, last.inCur) + " · تسليم " + fmtCur(last.outAmt, last.outCur) + "</b></div></div>" : "") +
         '<div class="card"><h3>الأرباح اليومية (آخر 30 يوماً)</h3>' + barChart(days30, { fmt: fmtUsd, title: "الأرباح اليومية", wide: true }) + "</div>" +
         '<details class="card" id="dashMore"' + (ui.dashMore ? " open" : "") + '><summary><i class="ti ti-chart-bar"></i>رسوم وإحصائيات إضافية</summary><div class="grid g2" style="margin-top:16px">' +
         '<div><h4>الأرباح الشهرية (آخر 12 شهراً)</h4>' + barChart(months, { fmt: fmtUsd, title: "الأرباح الشهرية" }) + "</div>" +
         '<div><h4>الأرباح والخسائر (آخر 14 يوماً)</h4>' + barChart(days30.slice(0, 14), { fmt: fmtUsd, title: "الأرباح والخسائر", series: [{ key: "profit", color: "var(--success)" }, { key: "loss", color: "var(--danger)" }] }) +
         '<div class="legend"><span><i style="background:var(--success)"></i>أرباح</span><span><i style="background:var(--danger)"></i>خسائر</span></div></div>' +
-        '<div><h4>عدد العمليات حسب العملات</h4>' + barChart(curCounts, { title: "العمليات حسب العملات", series: [{ key: "value", color: "var(--plum-300)" }] }) + "</div>" +
+        '<div><h4>عدد العمليات حسب العملات</h4>' + barChart(curCounts, { title: "العمليات حسب العملات", series: [{ key: "value", color: "var(--accent)" }] }) + "</div>" +
         '<div class="kv" style="align-content:start"><div>أكثر زوج تداولاً</div><div><b class="ltr">' + esc(topPair) + "</b>" + (topN ? " (" + topN + " عملية)" : "") + "</div><div>آخر تحديث</div><div>" + esc(fmtDateTime(lastUpdate)) + "</div></div></div></details>";
     $("#dashMore").addEventListener("toggle", function (e) { ui.dashMore = e.target.open; });
     main.onclick = function (e) { const b = e.target.closest("[data-go]"); if (b) go(b.dataset.go); };
@@ -999,7 +1031,7 @@ function moreAlerts() {
 function listCards(items) {
     return '<div class="lcards">' + items.map(function (it) {
         return '<button type="button" class="lcard" ' + (it.sec ? 'data-sec="' + it.sec + '"' : 'data-act="' + it.act + '"') + ">" +
-            '<span class="l-ic ' + it.color + '"><i class="ti ti-' + it.icon + '"></i></span>' +
+            '<span class="l-ic s-' + (it.sec || it.act) + '"><i class="ti ti-' + it.icon + '"></i></span>' +
             '<span class="l-txt"><b>' + esc(it.title) + "</b><small>" + esc(it.sub || "") + "</small></span>" +
             (it.badge ? '<span class="l-badge">' + esc(it.badge) + "</span>" : "") +
             '<span class="l-go"><i class="ti ti-chevron-left"></i></span></button>';
@@ -1018,28 +1050,28 @@ function renderMore(main) {
     const dark = document.documentElement.getAttribute("data-theme") === "dark";
     const hasOpen = hasOpening();
     const items = [
-        { sec: "rates", title: "أسعار الصرف", sub: lastRate ? "آخر تعديل " + fmtDateTime(lastRate) : "أسعار الشراء والبيع لكل زوج", icon: "chart-candle", color: "c-amber" },
-        { sec: "pnl", title: "الأرباح والخسائر", sub: "صافي اليوم: " + moneyText(E.realized(a)), icon: "trending-up", color: "c-green" },
-        { sec: "close", title: "إقفال اليوم", sub: "اليوم المفتوح " + fmtDay(today) + " · ترحيل الأرباح", icon: "lock", color: "c-violet", badge: stale.length ? "إعادة اعتماد" : (pendingDays.length ? pendingDays.length + " غير مقفل" : "") },
-        { sec: "register", title: "سجل الأرباح المرحّلة", sub: closedCount ? closedCount + " يوماً مقفلاً · الإجمالي الشهري والسنوي" : "نتائج الأيام المقفلة", icon: "notebook", color: "c-sky" },
-        { sec: "withdraw", title: "سحب الأرباح", sub: "السحوبات والأرباح المتبقية", icon: "moneybag", color: "c-pink" },
-        { sec: "costs", title: "التكلفة والتسويات", sub: "متوسط التكلفة · تعديل تكلفة سابقة · تسويات", icon: "scale", color: "c-amber" },
-        { sec: "count", title: "جرد ومطابقة الصندوق", sub: "اختياري · مقارنة الفعلي بالمسجل", icon: "clipboard-check", color: "c-teal" },
-        { sec: "pcount", title: "جرد الأرباح", sub: "الافتتاحي والنهائي بأسعار تحددها يدوياً · مستقل عن الحسابات", icon: "report-money", color: "c-green" },
-        { sec: "reports", title: "التقارير", sub: Object.keys(REPORTS).length + " تقريراً · طباعة و PDF و Excel", icon: "report-analytics", color: "c-sky" },
-        { sec: "settings", title: "الإعدادات", sub: "العملات والمستخدمون والنسخ الاحتياطي", icon: "settings", color: "c-slate" },
-        { act: "sync", title: "المزامنة بين الأجهزة", sub: syncSub, icon: "cloud", color: "c-violet", badge: syncMeta.enabled && fb.error ? "!" : "" },
-        { act: "theme", title: dark ? "الوضع النهاري" : "الوضع الليلي", sub: dark ? "التبديل إلى الألوان الفاتحة" : "التبديل إلى الألوان الداكنة", icon: dark ? "sun" : "moon", color: "c-amber" }
+        { sec: "rates", title: "أسعار الصرف", sub: lastRate ? "آخر تعديل " + fmtDateTime(lastRate) : "أسعار الشراء والبيع لكل زوج", icon: "chart-candle" },
+        { sec: "pnl", title: "الأرباح والخسائر", sub: "صافي اليوم: " + moneyText(E.realized(a)), icon: "trending-up" },
+        { sec: "close", title: "إقفال اليوم", sub: "اليوم المفتوح " + fmtDay(today) + " · ترحيل الأرباح", icon: "lock", badge: stale.length ? "إعادة اعتماد" : (pendingDays.length ? pendingDays.length + " غير مقفل" : "") },
+        { sec: "register", title: "سجل الأرباح المرحّلة", sub: closedCount ? closedCount + " يوماً مقفلاً · الإجمالي الشهري والسنوي" : "نتائج الأيام المقفلة", icon: "notebook" },
+        { sec: "withdraw", title: "سحب الأرباح", sub: "السحوبات والأرباح المتبقية", icon: "moneybag" },
+        { sec: "costs", title: "التكلفة والتسويات", sub: "متوسط التكلفة · تعديل تكلفة سابقة · تسويات", icon: "scale" },
+        { sec: "count", title: "جرد ومطابقة الصندوق", sub: "اختياري · مقارنة الفعلي بالمسجل", icon: "clipboard-check" },
+        { sec: "pcount", title: "جرد الأرباح", sub: "الافتتاحي والنهائي بأسعار تحددها يدوياً · مستقل عن الحسابات", icon: "report-money" },
+        { sec: "reports", title: "التقارير", sub: Object.keys(REPORTS).length + " تقريراً · طباعة و PDF و Excel", icon: "report-analytics" },
+        { sec: "settings", title: "الإعدادات", sub: "العملات والمستخدمون والنسخ الاحتياطي", icon: "settings" },
+        { act: "sync", title: "المزامنة بين الأجهزة", sub: syncSub, icon: "cloud", badge: syncMeta.enabled && fb.error ? "!" : "" },
+        { act: "theme", title: dark ? "الوضع النهاري" : "الوضع الليلي", sub: dark ? "التبديل إلى الألوان الفاتحة" : "التبديل إلى الألوان الداكنة", icon: dark ? "sun" : "moon" }
     ].filter(function (it) { return hasOpen || it.sec === "settings" || it.act; });
     const groups = [["العمل اليومي", ["rates", "close", "count", "pcount"]], ["الأرباح والتكلفة", ["pnl", "costs", "register", "withdraw", "reports"]], ["النظام", ["settings", "sync", "theme"]]];
     main.innerHTML = '<section class="dev-card">' +
         '<div class="dev-av"><i class="ti ti-user-shield"></i></div>' +
         "<div class=\"dev-txt\"><small>" + esc(ROLES[me.role] || me.role) + " · مسجّل الدخول</small><b>" + esc(me.name || me.username) + '</b><span class="ltr">' + esc(me.username) + "</span></div>" +
         '<button type="button" class="dev-more" data-act="pw" aria-label="تغيير كلمة المرور" title="تغيير كلمة المرور"><i class="ti ti-key"></i></button></section>' +
-        groups.map(function (g) {
+        '<div class="groups">' + groups.map(function (g) {
             const list = g[1].map(function (k) { return items.find(function (it) { return (it.sec || it.act) === k; }); }).filter(Boolean);
-            return list.length ? '<h3 class="sec-title">' + g[0] + "</h3>" + listCards(list) : "";
-        }).join("") +
+            return list.length ? '<section><h3 class="sec-title">' + g[0] + "</h3>" + listCards(list) + "</section>" : "";
+        }).join("") + "</div>" +
         '<button type="button" class="btn danger big wide-btn" data-act="logout"><i class="ti ti-logout"></i>تسجيل الخروج</button>' +
         '<p class="foot">نظام الصرافة الذكي · الإصدار ' + APP_VERSION + " · رمز الجهاز " + esc(deviceCode()) + "</p>";
     main.onclick = async function (e) {
@@ -1088,7 +1120,7 @@ function bindRateInputs(root, rates) {
     });
 }
 function validateRates(s, rates, requireUsd) {
-    const pairs = E.allPairs(s);
+    const pairs = uiPairs(s);
     for (const p of pairs) {
         const r = rates[p.key] || {};
         const any = (r.buy || "") !== "" || (r.sell || "") !== "";
@@ -1101,7 +1133,7 @@ function validateRates(s, rates, requireUsd) {
 }
 function rateRecords(rates, s) {
     const out = [];
-    E.allPairs(s).forEach(function (p) {
+    uiPairs(s).forEach(function (p) {
         const r = rates[p.key];
         if (!r || !E.parse(r.buy) || !E.parse(r.sell)) return;
         const old = records.get(rateId(p.key));
@@ -1115,18 +1147,18 @@ function renderRates(main) {
     const editable = can("rates");
     const refs = ST.refs;
     main.innerHTML = pageHead("أسعار الشراء والبيع", "تُستدعى تلقائياً عند اختيار العملات، ويمكن تعديل السعر داخل العملية دون تغيير السعر الافتراضي. العمليات المحفوظة تحتفظ بسعرها الفعلي.") +
-        '<div id="ratesIssues"></div><div class="card">' + ratesTable(E.allPairs(S), draft, S, editable) +
+        '<div id="ratesIssues"></div><div class="card">' + ratesTable(uiPairs(S), draft, S, editable) +
         '<p class="muted small">الاتجاه: «1 أساس = س مقابل». إذا استلم الصراف العملة الأساس فهو يشتريها بسعر الشراء، وإذا سلّمها فهو يبيعها بسعر البيع.</p>' +
         (editable ? '<div class="row"><button class="btn primary big" data-act="save-rates">حفظ الأسعار</button><span class="muted small" id="ratesMsg"></span></div>' : '<div class="alert info">عرض فقط — تعديل الأسعار للمدير.</div>') + "</div>" +
         '<div class="card"><h3>أسعار التقييم المرجعية</h3><p class="muted small">تُستخدم لتقييم العملات بالدولار وحساب الأرباح وتحويلها إلى الليرة. الافتراضي: منتصف سعري الشراء والبيع مع الدولار (يمكن تجاوزه من الإعدادات). يُحفظ السعر المرجعي مع كل عملية فلا تتغير نتائجها لاحقاً.</p>' +
         '<div class="table-wrap"><table><thead><tr><th>العملة</th><th>وحدات لكل 1 دولار</th><th>المصدر</th></tr></thead><tbody>' +
-        E.enabledCurrencies(S).map(function (c) {
+        curs(S).map(function (c) {
             const r = refs[c.code];
             const src = c.code === S.base ? "عملة القياس" : (E.parse((S.refOverride || {})[c.code]) ? "محدد يدوياً" : "منتصف الشراء والبيع");
             return "<tr><td>" + esc(c.name) + '</td><td class="num">' + (r ? fmtTrim(r, 6) : '<span class="neg">غير متوفر</span>') + "</td><td>" + src + "</td></tr>";
         }).join("") + "</tbody></table></div></div>";
     bindRateInputs(main, draft);
-    const saved = E.checkRates(S, S.rates, null);
+    const saved = E.checkRates(uiS(S), S.rates, null);
     if (saved.warnings.length || saved.errors.length) $("#ratesIssues").innerHTML = '<div class="alert warn"><b>الأسعار المحفوظة تحتاج مراجعة:</b>' + (saved.errors.length ? " الشراء ليس أقل من البيع في " + saved.errors.map(function (x) { return esc(x.pair); }).join("، ") + "." : "") + rateIssuesHTML(saved.warnings, S) + "</div>";
     main.onclick = async function (e) {
         const b = e.target.closest("[data-act]");
@@ -1156,7 +1188,7 @@ function nextNo(prefix, type) {
     return (prefix || "") + dev + "-" + (max + 1);
 }
 function newExForm(keep) {
-    const en = E.enabledCurrencies(S).map(function (c) { return c.code; });
+    const en = curs(S).map(function (c) { return c.code; });
     const inCur = keep && en.indexOf(keep.inCur) >= 0 ? keep.inCur : (en.indexOf("USD") >= 0 ? "USD" : en[0]);
     let outCur = keep && en.indexOf(keep.outCur) >= 0 ? keep.outCur : (en.indexOf(S.display) >= 0 ? S.display : en[1]);
     if (outCur === inCur) outCur = en.find(function (c) { return c !== inCur; });
@@ -1214,10 +1246,10 @@ function renderExchange(main) {
         (editing ? '<div class="alert warn">أنت تعدّل عملية محفوظة. ستُحفظ نسختها السابقة في سجل التدقيق ويعاد احتساب الأرصدة والأرباح اللاحقة. <button class="btn sm" data-act="cancel-edit">إلغاء التعديل</button></div>' : "") +
         (!can("exchange") ? '<div class="alert info">حسابك للعرض فقط.</div>' : "") +
         '<div class="ex-layout"><div class="card ex-card"><div class="meta-chips"><span><i class="ti ti-hash"></i><b class="ltr">' + esc(no) + '</b></span><span><i class="ti ti-calendar"></i><b class="num">' + esc(fmtDay(day)) + '</b></span><span><i class="ti ti-clock"></i><b class="num" id="exClock">' + esc(editing ? fmtTime(orig.at) : fmtTime(nowISO())) + "</b></span></div>" +
-        '<div class="ex-flow"><div class="ex-side in"><label class="field"><span><i class="ti ti-arrow-down-left"></i>يستلم الصراف</span><select id="exInCur">' + curOptions(f.inCur) + "</select></label>" +
+        '<div class="ex-flow"><div class="ex-side in t-' + esc(f.inCur) + '"><label class="field"><span><i class="ti ti-arrow-down-left"></i>يستلم الصراف</span><select id="exInCur">' + curOptions(f.inCur, "in") + "</select></label>" +
         '<label class="amt"><span class="sr-only">المبلغ المستلم</span><input id="exInAmt" class="num-in big-in" inputmode="decimal" autocomplete="off" value="' + esc(f.inAmt) + '" placeholder="0"><b>' + esc(sym(f.inCur)) + "</b></label></div>" +
         '<button class="swap-btn" data-act="swap" title="تبديل الاتجاه" aria-label="تبديل الاتجاه"><i class="ti ti-arrows-exchange"></i></button>' +
-        '<div class="ex-side out"><label class="field"><span><i class="ti ti-arrow-up-right"></i>يسلّم الصراف</span><select id="exOutCur">' + curOptions(f.outCur) + "</select></label>" +
+        '<div class="ex-side out t-' + esc(f.outCur) + '"><label class="field"><span><i class="ti ti-arrow-up-right"></i>يسلّم الصراف</span><select id="exOutCur">' + curOptions(f.outCur) + "</select></label>" +
         '<label class="amt"><span class="sr-only">المبلغ الناتج</span><input id="exOutAmt" class="num-in big-in" inputmode="decimal" autocomplete="off" value="' + esc(f.outAmt) + '" placeholder="0"><b>' + esc(sym(f.outCur)) + "</b></label></div></div>" +
         '<label class="field rate-field"><span>سعر الصرف <span class="hint-in">(كم ' + esc(sym(p.quote)) + " لكل 1\u00a0" + esc(sym(p.base)) + ')</span></span><input id="exRate" class="num-in big-in" inputmode="decimal" autocomplete="off" value="' + esc(f.rate) + '"></label>' +
         '<div class="rate-line" id="exRateLine"></div><div id="exQuick" class="quick-profit" aria-live="polite"></div>' +
@@ -1430,15 +1462,15 @@ function renderCashbox(main) {
     const moves = ST.moves.filter(function (m) { return !ui.moveFilter || m.cur === ui.moveFilter; }).slice().reverse();
     const shown = moves.slice(0, ui.moveLimit);
     const unitHint = function (code) { return code === S.base ? "" : costOrient(code).label; };
-    const firstCur = E.enabledCurrencies(S)[0].code;
+    const firstCur = curs(S)[0].code;
     main.innerHTML = pageHead("إدارة الصندوق", "إضافات رأس المال والسحوبات والتسويات لا تُحتسب أرباحاً أو خسائر صرافة.") +
         globalAlerts() +
-        '<div class="grid g4 keep2 dash">' + E.enabledCurrencies(S).map(curCard).join("") + "</div>" +
+        '<div class="bal-row">' + curs(S).map(curCard).join("") + "</div>" +
         '<div class="card"><div class="seg" style="margin-bottom:14px">' + Object.keys(CASH_KINDS).map(function (k) {
             return '<button data-tab="' + k + '" class="' + (tab === k ? "on" : "") + '">' + CASH_KINDS[k] + "</button>";
         }).join("") + "</div>" +
         (allowed ? "" : '<div class="alert info">حركات الصندوق للمدير فقط.</div>') +
-        '<div class="grid g3">' +
+        '<div class="grid ' + (tab === "add" ? "g4" : "g3") + '">' +
         '<label class="field"><span>العملة</span><select id="cbCur">' + curOptions(ui.cbCur || firstCur) + "</select></label>" +
         (tab === "add" || tab === "withdraw" ? '<label class="field"><span>المبلغ</span><input id="cbAmt" class="num-in" inputmode="decimal"></label>' : "") +
         (tab === "replace" ? '<label class="field"><span>الرصيد الجديد</span><input id="cbTarget" class="num-in" inputmode="decimal"></label>' : "") +
@@ -1702,7 +1734,7 @@ async function editCostFlow(key) {
     const curUnit = kind === "opening" ? E.dec(orig.balances[code].unitCost) : kind === "manual" ? E.dec(orig.manualUnitCost) : kind === "cash" ? (orig.unitCost ? E.dec(orig.unitCost) : res.delta.gt(0) ? res.bookDelta.div(res.delta) : E.ONE) : null;
     const qty = kind === "opening" ? E.dec(orig.balances[code].qty) : kind === "manual" ? E.dec(orig.outAmt) : kind === "cash" ? res.delta : null;
     const base = code === S.base, start = curUnit ? costRateText(curUnit, code) : "";
-    const others = E.enabledCurrencies(S).filter(function (c) { return c.code !== S.base; });
+    const others = curs(S).filter(function (c) { return c.code !== S.base; });
     const titles = { opening: "تكلفة الرصيد الافتتاحي", cash: "تعديل إضافة " + ((orig && orig.no) || ""), manual: "التكلفة اليدوية للعملية " + ((orig && orig.no) || ""), new: "تسوية تكلفة جديدة" };
 
     const v = await modal("<h3>" + esc(titles[kind]) + "</h3>" +
@@ -1788,7 +1820,7 @@ function renderCosts(main) {
     const t = sumDays(function () { return true; });
     main.innerHTML = pageHead("التكلفة والتسويات", "متوسط التكلفة المرجّح لكل عملة، وتعديل أي تكلفة سابقة مع معاينة أثرها قبل الاعتماد.", allowed ? '<button class="btn primary" data-cost="new"><i class="ti ti-plus"></i>تسوية تكلفة</button>' : "") +
         '<div class="card"><h3>متوسط التكلفة الحالي</h3><div class="table-wrap"><table><thead><tr><th>العملة</th><th>نقد الصندوق</th><th>رصيد غير نقدي</th><th>متوسط التكلفة</th><th>القيمة الدفترية $</th></tr></thead><tbody>' +
-        E.enabledCurrencies(S).map(function (c) {
+        curs(S).map(function (c) {
             const x = ST.curs[c.code];
             return "<tr><td><b>" + esc(c.name) + '</b></td><td class="num">' + fmtCur(E.cashOf(x), c.code) + '</td><td class="num">' + fmtCur(x.nonCash, c.code) + "</td><td>" + (x.qty.gt(0) ? esc(fmtCostRate(x.book.div(x.qty), c.code)) : "—") + '</td><td class="num">' + fmt(x.book, 2) + "</td></tr>";
         }).join("") + "</tbody></table></div>" +
@@ -1863,7 +1895,7 @@ function renderLog(main) {
         '<label class="field"><span>من تاريخ</span><input id="lfFrom" type="date" value="' + esc(f.from || "") + '"></label>' +
         '<label class="field"><span>إلى تاريخ</span><input id="lfTo" type="date" value="' + esc(f.to || "") + '"></label>' +
         '<label class="field"><span>العملة</span><select id="lfCur"><option value="">الكل</option>' + curOptions(f.cur, false) + "</select></label>" +
-        '<label class="field"><span>زوج العملات</span><select id="lfPair"><option value="">الكل</option>' + E.allPairs(S).map(function (p) { return '<option' + (f.pair === p.key ? " selected" : "") + ">" + esc(p.key) + "</option>"; }).join("") + "</select></label>" +
+        '<label class="field"><span>زوج العملات</span><select id="lfPair"><option value="">الكل</option>' + uiPairs(S).map(function (p) { return '<option' + (f.pair === p.key ? " selected" : "") + ">" + esc(p.key) + "</option>"; }).join("") + "</select></label>" +
         '<label class="field"><span>النتيجة</span><select id="lfRes"><option value="">الكل</option><option value="profit"' + (f.result === "profit" ? " selected" : "") + '>الرابحة</option><option value="loss"' + (f.result === "loss" ? " selected" : "") + ">الخاسرة</option></select></label>" +
         '<label class="check" style="align-self:end;min-height:44px"><input type="checkbox" id="lfDel"' + (f.deleted ? " checked" : "") + "> إظهار المحذوفة</label>" +
         '<div class="row" style="align-self:end"><button class="btn" data-act="clear">مسح التصفية</button><button class="btn" data-act="xlsx">Excel</button><button class="btn" data-act="print">طباعة</button></div></div></details>' +
@@ -2003,7 +2035,7 @@ function renderPnl(main) {
             return '<tr><td class="ltr">' + esc(k) + "</td><td>" + b.n + '</td><td class="num pos">' + fmt(b.profit, 2) + '</td><td class="num neg">' + fmt(b.loss, 2) + '</td><td class="num">' + money(b.net) + "</td></tr>";
         }).join("") : '<tr><td colspan="5" class="empty">لا توجد عمليات في هذه الفترة</td></tr>') + "</tbody></table></div></div>" +
         '<div class="card"><h3>الأرباح غير المحققة حسب العملة</h3><div class="table-wrap"><table><thead><tr><th>العملة</th><th>الرصيد</th><th>القيمة الدفترية $</th><th>القيمة بالسعر المرجعي $</th><th>الفرق</th></tr></thead><tbody>' +
-        E.enabledCurrencies(S).map(function (c) {
+        curs(S).map(function (c) {
             const st = ST.curs[c.code], u = unreal.byCur[c.code];
             const ref = c.code === S.base ? E.ONE : ST.refs[c.code];
             return "<tr><td>" + esc(c.name) + '</td><td class="num">' + fmtCur(st.qty, c.code) + '</td><td class="num">' + fmt(st.book, 2) + '</td><td class="num">' + (ref ? fmt(st.qty.div(ref), 2) : "—") + '</td><td class="num ' + (u ? cls(u) : "") + '">' + (u ? fmt(u, 2) : "—") + "</td></tr>";
@@ -2289,7 +2321,7 @@ function renderCount(main) {
     const list = byType("count").sort(E.sortLedger).reverse();
     main.innerHTML = pageHead("جرد ومطابقة الصندوق", "اختياري — فتح هذه الصفحة لا يعدّل الأرصدة. اترك خانة «الفعلي» فارغة لاستثناء عملة (جرد عملة واحدة ممكن).") +
         '<div class="card"><div class="table-wrap"><table><thead><tr><th>العملة</th><th>الرصيد المسجل</th><th>الرصيد الفعلي</th><th>الفرق</th><th>الحالة</th><th>الفرق بالدولار (مرجعي)</th></tr></thead><tbody>' +
-        E.enabledCurrencies(S).map(function (c) {
+        curs(S).map(function (c) {
             return "<tr><td><b>" + esc(c.name) + '</b></td><td class="num">' + fmtCur(E.cashOf(ST.curs[c.code]), c.code) + '</td><td><input class="num-in" inputmode="decimal" data-actual="' + c.code + '" value="' + esc(dr[c.code] || "") + '" style="min-width:140px"></td>' +
                 '<td class="num" data-diff="' + c.code + '"></td><td data-st="' + c.code + '"></td><td class="num" data-usd="' + c.code + '"></td></tr>';
         }).join("") + "</tbody></table></div>" +
@@ -2312,7 +2344,7 @@ function renderCount(main) {
 
     function lines() {
         const out = [];
-        E.enabledCurrencies(S).forEach(function (c) {
+        curs(S).forEach(function (c) {
             const v = (dr[c.code] || "").trim();
             if (v === "") return;
             const act = E.parse(v);
@@ -2323,7 +2355,7 @@ function renderCount(main) {
     function update() {
         let totalUsd = E.ZERO, missingRef = false;
         const groups = { match: [], short: [], over: [] };
-        E.enabledCurrencies(S).forEach(function (c) {
+        curs(S).forEach(function (c) {
             const l = lines().find(function (x) { return x.cur === c.code; });
             const dEl = $('[data-diff="' + c.code + '"]', main), sEl = $('[data-st="' + c.code + '"]', main), uEl = $('[data-usd="' + c.code + '"]', main);
             if (!l) { dEl.textContent = ""; sEl.innerHTML = '<span class="muted small">غير مشمولة</span>'; uEl.textContent = ""; return; }
@@ -2414,7 +2446,7 @@ async function settleLater(id) {
    السجل من نوع "profitcount" لا يدخل الدفتر (engine.js يتجاهله)، فلا يمس
    الأرصدة ولا متوسط التكلفة ولا الأرباح المحاسبية، ولا يقرأ صفحة الأسعار.
    ========================================================= */
-/* سعر الصرف بصيغة مفهومة: «ل.س لكل 1$» أو «$ لكل 1€» ← قيمة الوحدة بالدولار */
+/* سعر الصرف بصيغة مفهومة: «ل.س لكل 1$» ← قيمة الوحدة بالدولار */
 function pcUnitUSD(code, rate) {
     if (code === S.base) return E.ONE;
     const r = E.parse(rate);
@@ -2477,10 +2509,10 @@ function renderProfitCount(main) {
         '<label class="field"><span>ملاحظات</span><input id="pcNote" maxlength="300" value="' + esc(d.note) + '"></label>' +
         '<div class="row" style="align-self:end">' + (last ? '<button class="btn" data-act="pc-fill"><i class="ti ti-arrow-back-up"></i>النهائي في آخر جرد ← افتتاحي</button>' : "") +
         '<button class="btn" data-act="pc-clear"><i class="ti ti-eraser"></i>مسح الإدخال</button></div></div>' +
-        '<div class="grid g4" style="margin-top:16px">' +
-        E.enabledCurrencies(S).map(function (c) {
+        '<div class="grid g3" style="margin-top:16px">' +
+        curs(S).map(function (c) {
             const l = d.lines[c.code] || (d.lines[c.code] = { open: "", close: "", rate: c.code === S.base ? "1" : "" });
-            return '<div class="kpi pc-card"><span class="code">' + esc(c.code) + '</span><div class="label">' + esc(c.name) + "</div>" +
+            return '<div class="kpi pc-card t-' + esc(c.code) + '"><span class="code">' + esc(c.code) + '</span><div class="label">' + esc(c.name) + "</div>" +
                 '<label class="field"><span>الرصيد الافتتاحي (صباحاً)</span><input class="num-in" inputmode="decimal" data-pc="open" data-cur="' + c.code + '" value="' + esc(l.open) + '"></label>' +
                 '<label class="field"><span>الرصيد النهائي (فعلياً)</span><input class="num-in" inputmode="decimal" data-pc="close" data-cur="' + c.code + '" value="' + esc(l.close) + '"></label>' +
                 (c.code === S.base ? '<div class="field"><span>سعر الصرف</span><input value="1 (العملة الأساسية)" readonly></div>' :
@@ -2502,11 +2534,11 @@ function renderProfitCount(main) {
         }).join("") : '<tr><td colspan="10" class="empty">لا توجد عمليات جرد محفوظة</td></tr>') + "</tbody></table></div></div>";
 
     function draftRecord() {
-        return { day: d.day, note: d.note, lines: E.enabledCurrencies(S).map(function (c) { const l = d.lines[c.code]; return { cur: c.code, open: l.open, close: l.close, rate: c.code === S.base ? "1" : l.rate }; }) };
+        return { day: d.day, note: d.note, lines: curs(S).map(function (c) { const l = d.lines[c.code]; return { cur: c.code, open: l.open, close: l.close, rate: c.code === S.base ? "1" : l.rate }; }) };
     }
     function update() {
         const c = pcCompute(draftRecord().lines);
-        E.enabledCurrencies(S).forEach(function (cur) {
+        curs(S).forEach(function (cur) {
             const row = c.lines.find(function (l) { return l.cur === cur.code; });
             const dp = E.decimalsOf(S, cur.code);
             const set = function (sel, html) { $(sel, main).innerHTML = html; };
@@ -2669,7 +2701,7 @@ function buildReportInner(type, from, to) {
             title: REPORTS.annual + " " + (from ? from.slice(0, 4) : "(كل السنوات)"),
             head: ["الشهر", "العمليات", "الأرباح $", "الخسائر $", "رسوم وإضافات $", "صافي الأرباح المحققة $", "تسويات التكلفة $", "فروقات الجرد $", "سحوبات الأرباح $", "إضافات رأس المال $", "إضافات غير نقدية $", "سحوبات الصندوق $", "الصافي " + sym(S.display)],
             rows: rows, totals: ["الإجمالي", T.count, cN(T.profit, 2), cN(T.loss, 2), cN(T.income, 2), cN(E.realized(T), 2, true), cN(E.adjustments(T), 2, true), cN(T.inventory, 2, true), cN(T.withdrawals, 2), cN(T.capitalIn, 2), cN(T.nonCashIn, 2), cN(T.capitalOut, 2), cN(T.sypEquivalent, dp, true)],
-            summary: [["المتبقي من أرباح الفترة بعد فروقات الجرد والسحوبات", moneyText(E.withdrawable(T))]].concat(E.enabledCurrencies(S).map(function (c) { return ["رصيد " + c.name + " الحالي", fmt(E.cashOf(ST.curs[c.code]), c.decimals) + " " + sym(c.code)]; }))
+            summary: [["المتبقي من أرباح الفترة بعد فروقات الجرد والسحوبات", moneyText(E.withdrawable(T))]].concat(curs(S).map(function (c) { return ["رصيد " + c.name + " الحالي", fmt(E.cashOf(ST.curs[c.code]), c.decimals) + " " + sym(c.code)]; }))
         };
     }
     if (type === "pnl") {
@@ -2704,7 +2736,7 @@ function buildReportInner(type, from, to) {
         const at = to || openDay();
         const bal = E.balancesAt(ST, at) || {};
         let tb = E.ZERO, tr = E.ZERO;
-        const rows = E.enabledCurrencies(S).map(function (c) {
+        const rows = curs(S).map(function (c) {
             const b = to ? (bal[c.code] || { qty: E.ZERO, book: E.ZERO }) : ST.curs[c.code];
             const ref = c.code === S.base ? E.ONE : ST.refs[c.code];
             tb = tb.plus(b.book); if (ref) tr = tr.plus(b.qty.div(ref));
@@ -2845,6 +2877,7 @@ function renderSettings(main) {
         (isMgr ? '<div class="card"><h3>إعدادات العملات</h3><p class="muted small">الدولار عملة القياس المحاسبي للأرباح، والليرة السورية الجديدة عملة العرض الأولى. ' + (opsExist ? "لا يمكن تغيير رموز العملات بعد بدء العمليات." : "") + "</p>" +
             '<div class="table-wrap"><table><thead><tr><th>مفعّلة</th><th>الاسم</th><th>الرمز</th><th>العلامة</th><th>المنازل العشرية</th><th>القوة في التسعير</th></tr></thead><tbody>' +
             set.currencies.map(function (c, i) {
+                if (isGone(c.code)) return "";
                 const fixed = c.code === "USD" || c.code === "SYP";
                 /* عملة لها أي مرجع محفوظ (رصيد افتتاحي، سعر، عملية، جرد…) لا يتغير رمزها ولا اتجاه تسعيرها */
                 const locked = fixed || curReferenced(c.code);
@@ -2855,7 +2888,7 @@ function renderSettings(main) {
                     '<td><input data-sc="decimals" data-i="' + i + '" value="' + c.decimals + '" class="num-in" style="width:70px" aria-label="المنازل العشرية لـ ' + esc(c.name) + '"></td>' +
                     '<td><input data-sc="strength" data-i="' + i + '" value="' + c.strength + '" class="num-in" style="width:70px"' + (locked || opsExist ? " readonly" : "") + ' aria-label="القوة في التسعير لـ ' + esc(c.name) + '"></td></tr>';
             }).join("") + "</tbody></table></div>" +
-            '<p class="muted small">تعطيل عملة (مثل اليورو) يخفيها من الواجهة والأزواج؛ لا يمكن تعطيل عملة لها رصيد. رمز العملة يُقفل بعد حفظ أي بيانات لها (ومنها الرصيد الافتتاحي) حتى لا يختفي رصيدها.</p></div>' : "") +
+            '<p class="muted small">تعطيل عملة يخفيها من الواجهة والأزواج؛ لا يمكن تعطيل عملة لها رصيد. رمز العملة يُقفل بعد حفظ أي بيانات لها (ومنها الرصيد الافتتاحي) حتى لا يختفي رصيدها.</p></div>' : "") +
 
         /* الحساب والأسعار المرجعية */
         (isMgr ? '<div class="card"><h3>إعدادات الحساب والتقييم</h3><div class="grid g3">' +
@@ -2865,7 +2898,7 @@ function renderSettings(main) {
             '<label class="field"><span>أقصى انحراف لسعر العملية عن المرجع (%)</span><input id="stDev2" class="num-in" inputmode="decimal" value="' + esc(set.maxRateDev || "") + '" placeholder="' + E.RATE_LIMITS.warnPct + '"><span class="hint">فوقه يطلب النظام تأكيداً، وفوق ' + E.RATE_LIMITS.blockPct + '% يرفض السعر.</span></label>' +
             '<label class="field"><span>اسم المحل (للطباعة)</span><input id="stShop" value="' + esc(set.shopName || "") + '"></label></div>' +
             '<h4 style="margin-top:14px">الأسعار المرجعية المستخدمة في التقييم (اختياري)</h4><p class="muted small">فارغ = منتصف سعري الشراء والبيع مع الدولار. القيمة: عدد الوحدات لكل 1 دولار.</p><div class="grid g4">' +
-            set.currencies.filter(function (c) { return c.code !== "USD" && c.enabled; }).map(function (c) {
+            set.currencies.filter(function (c) { return c.code !== "USD" && c.enabled && !isGone(c.code); }).map(function (c) {
                 return '<label class="field"><span>' + esc(c.name) + '</span><input class="num-in" inputmode="decimal" data-ref="' + c.code + '" value="' + esc((set.refOverride || {})[c.code] || "") + '" placeholder="' + (ST.refs[c.code] ? fmtTrim(ST.refs[c.code], 6) : "") + '"></label>';
             }).join("") + "</div>" +
             '<p class="muted small">أسعار الشراء والبيع وسعر الدولار مقابل الليرة: من صفحة <a href="#" data-go="rates">أسعار الصرف</a>.</p></div>' : "") +
@@ -2974,7 +3007,9 @@ function renderSettings(main) {
             const dv = $("#stDev2").value.trim(), dvN = E.parse(dv);
             if (dv && (!dvN || dvN.lte(0) || dvN.gt(E.RATE_LIMITS.blockPct))) { toast("أقصى انحراف: رقم بين 0 و" + E.RATE_LIMITS.blockPct, "bad"); return; }
             if (dv || set.maxRateDev) set.maxRateDev = dv ? dvN.toFixed() : "";
+            const oldRef = set.refOverride || {};
             set.refOverride = {};
+            RETIRED.forEach(function (k) { if (oldRef[k] && !$('[data-ref="' + k + '"]', main)) set.refOverride[k] = oldRef[k]; });
             for (const el of $$("[data-ref]", main)) {
                 const v = el.value.trim();
                 if (!v) continue;
@@ -3523,6 +3558,24 @@ function anchorSeals() {
     });
 }
 anchorSeals();
+$("#loginArt").innerHTML = SXArt.vault([["SYP", "ل.س", 42], ["USD", "$", 60], ["TRY", "₺", 26]].map(function (x) { return { code: x[0], sym: x[1], pct: x[2] }; }));
+
+/* ضوء خافت يتبع المؤشر على حواف البطاقات، وميل بسيط لرسم الصندوق (الفأرة فقط) */
+if (window.matchMedia("(hover: hover) and (prefers-reduced-motion: no-preference)").matches) {
+    let ev = null;
+    document.addEventListener("pointermove", function (e) {
+        if (e.pointerType !== "mouse") return;
+        if (!ev) requestAnimationFrame(function () {
+            const t = ev.target, x = ev.clientX, y = ev.clientY; ev = null;
+            if (!t.closest) return;
+            const card = t.closest(".kpi, .lcards, .quick, .card");
+            if (card) { const r = card.getBoundingClientRect(); card.style.setProperty("--x", (x - r.left) + "px"); card.style.setProperty("--y", (y - r.top) + "px"); }
+            const scene = t.closest(".hero, .login-shell");
+            if (scene) { const r = scene.getBoundingClientRect(); scene.style.setProperty("--px", ((x - r.left) / r.width - 0.5).toFixed(3)); scene.style.setProperty("--py", ((y - r.top) / r.height - 0.5).toFixed(3)); }
+        });
+        ev = e;
+    }, { passive: true });
+}
 
 async function init() {
     if (!E || !window.Decimal) { $("#bootMsg").textContent = "تعذر تحميل ملفات النظام (engine.js / decimal.js)."; return; }

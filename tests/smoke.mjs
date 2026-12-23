@@ -112,9 +112,9 @@ await login(pa);
 await pa.waitForSelector(".setup");
 check("يظهر معالج الإعداد الافتتاحي عند أول تشغيل", true);
 const order = await pa.$$eval("[data-c=code]", function (els) { return els.map(function (e) { return e.value; }); });
-check("ترتيب العملات: ليرة سورية جديدة، دولار، تركي، يورو", order.join(",") === "SYP,USD,TRY,EUR", order.join(","));
+check("ترتيب العملات: ليرة سورية جديدة، دولار، تركي (بلا يورو)", order.join(",") === "SYP,USD,TRY", order.join(","));
 await pa.click('[data-act="s-next"]');
-const rates = { "USD/SYP": ["110", "112"], "USD/TRY": ["38", "39"], "EUR/USD": ["1.14", "1.16"], "TRY/SYP": ["2.8", "2.9"], "EUR/SYP": ["125", "130"], "EUR/TRY": ["44", "45"] };
+const rates = { "USD/SYP": ["110", "112"], "USD/TRY": ["38", "39"], "TRY/SYP": ["2.8", "2.9"] };
 for (const k of Object.keys(rates)) {
     await pa.fill('[data-rate="' + k + '"][data-side="buy"]', rates[k][0]);
     await pa.fill('[data-rate="' + k + '"][data-side="sell"]', rates[k][1]);
@@ -125,10 +125,8 @@ await pa.fill('[data-o="rate"][data-cur="SYP"]', "111");
 await pa.fill('[data-o="qty"][data-cur="USD"]', "5000");
 await pa.fill('[data-o="qty"][data-cur="TRY"]', "20000");
 await pa.fill('[data-o="rate"][data-cur="TRY"]', "40");
-await pa.fill('[data-o="qty"][data-cur="EUR"]', "2000");
-await pa.fill('[data-o="rate"][data-cur="EUR"]', "1.15");
 const total = await pa.textContent("#openTotal");
-check("إجمالي الصندوق الافتتاحي يُحسب", total.indexOf("16,809.01") >= 0, total);
+check("إجمالي الصندوق الافتتاحي يُحسب", total.indexOf("14,509.01") >= 0, total);
 await pa.click('[data-act="s-save"]');
 await modalOk(pa);
 await pa.waitForSelector(".cur-card");
@@ -143,7 +141,7 @@ await modalOk(pa);
 await pa.waitForFunction(function () { return me && me.hash.indexOf("pbkdf2$") === 0 && !document.querySelector(".modal"); });
 check("11: كلمة المرور الجديدة محفوظة بتجزئة قوية والجلسة مستمرة", true);
 let st = await state(pa);
-check("حُفظت الأرصدة الافتتاحية", st.bal.SYP === "1000000" && st.bal.USD === "5000" && st.bal.EUR === "2000", JSON.stringify(st.bal));
+check("حُفظت الأرصدة الافتتاحية", st.bal.SYP === "1000000" && st.bal.USD === "5000" && st.bal.TRY === "20000" && !("EUR" in st.bal), JSON.stringify(st.bal));
 
 /* ---------- عملية صرافة ---------- */
 await nav(pa, "exchange");
@@ -274,12 +272,12 @@ await pa.waitForFunction(function () { return staleCloses().length === 0; });
 check("إعادة الاعتماد تحفظ الإصدار السابق وسببه", await pa.evaluate(function (old) { const c = byType("close")[0], h = c.history[c.history.length - 1]; return E.realized(h.snapshot).toFixed() === old && h.note === "اعتماد بعد تصحيح التكلفة" && c.snapshot.count === 3; }, costBefore.closed));
 
 /* إضافة غير نقدية مع رسم، ثم تعديل المبلغ الإضافي، ثم حذفها */
-const cashEur = (await state(pa)).bal.EUR;
+const cashTry = (await state(pa)).bal.TRY;
 await nav(pa, "cashbox");
-await pa.selectOption("#cbCur", "EUR");
-await pa.fill("#cbAmt", "500");
-await pa.fill("#cbTotal", "550");
-check("سعر الوحدة يُحسب من إجمالي التكلفة", (await pa.inputValue("#cbCost")) === "1.1");
+await pa.selectOption("#cbCur", "TRY");
+await pa.fill("#cbAmt", "4000");
+await pa.fill("#cbTotal", "100");
+check("سعر الوحدة يُحسب من إجمالي التكلفة", (await pa.inputValue("#cbCost")) === "40");
 await pa.click('.reveal-toggle:has([data-reveal="cbNcBox"])');
 await pa.click('.reveal-toggle:has([data-reveal="cbExBox"])');
 await pa.fill("#cbXAmt", "25");
@@ -287,8 +285,8 @@ await pa.fill("#cbReason", "إضافة دفترية");
 await pa.click('[data-act="cash-save"]');
 await modalOk(pa);
 await pa.waitForFunction(function () { return byType("cash").some(function (r) { return r.nonCash; }); });
-let nc = await pa.evaluate(function () { return { cash: E.cashOf(ST.curs.EUR).toFixed(), qty: ST.curs.EUR.qty.toFixed(), inc: ST.days[openDay()].income.toFixed(), id: byType("cash").find(function (r) { return r.nonCash; }).id }; });
-check("إضافة غير نقدية: النقد ثابت والدفتري يزيد والرسم دخل مستقل", nc.cash === cashEur && Number(nc.qty) === Number(cashEur) + 500 && nc.inc === "25", JSON.stringify(nc));
+let nc = await pa.evaluate(function () { return { cash: E.cashOf(ST.curs.TRY).toFixed(), qty: ST.curs.TRY.qty.toFixed(), inc: ST.days[openDay()].income.toFixed(), id: byType("cash").find(function (r) { return r.nonCash; }).id }; });
+check("إضافة غير نقدية: النقد ثابت والدفتري يزيد والرسم دخل مستقل", nc.cash === cashTry && Number(nc.qty) === Number(cashTry) + 4000 && nc.inc === "25", JSON.stringify(nc));
 await pa.click('[data-cost="cash:' + nc.id + '"]');
 await pa.fill("#ecXAmt", "40");
 await pa.fill("#ecReason", "تصحيح الرسم");
@@ -296,7 +294,7 @@ await pa.click('.modal [data-modal="ok"]');
 await pa.waitForSelector(".modal:has-text('معاينة أثر التعديل')");
 await modalOk(pa);
 await pa.waitForFunction(function () { return ST.days[openDay()].income.eq(40); });
-check("تعديل المبلغ الإضافي لا يمس تكلفة الإضافة", await pa.evaluate(function (id) { return ST.results[id].bookDelta.eq(550); }, nc.id));
+check("تعديل المبلغ الإضافي لا يمس تكلفة الإضافة", await pa.evaluate(function (id) { return ST.results[id].bookDelta.eq(100); }, nc.id));
 const same = await pa.evaluate(function () {
     const all = sumDays(function () { return true; }), want = fmt(E.realized(all), 2);
     const t = ["pnl", "annual", "monthly"].map(function (k) { const r = buildReport(k, "", ""); return r.totals[5].t; });
@@ -308,18 +306,37 @@ await pa.evaluate(async function (id) { const r = clone(records.get(id)); r.dele
 /* تسوية تكلفة جديدة ثم حذفها */
 await nav(pa, "costs");
 await pa.click('[data-cost="new"]');
-await pa.selectOption("#ecCur", "EUR");
-await pa.fill("#ecRate", "1.2");
+await pa.selectOption("#ecCur", "TRY");
+await pa.fill("#ecRate", "38");
 await pa.fill("#ecReason", "تسوية");
 await pa.click('.modal [data-modal="ok"]');
 await pa.waitForSelector(".modal:has-text('معاينة أثر التسوية')");
 await modalOk(pa);
 await pa.waitForFunction(function () { return byType("costadj").length === 1; });
-check("تسوية التكلفة منفصلة عن الربح والمتاح للسحب", await pa.evaluate(function () { const d = ST.days[openDay()]; return ST.curs.EUR.book.div(ST.curs.EUR.qty).eq("1.2") && d.costAdj.gt(0) && E.realized(d).isZero() && E.withdrawable(d).isZero(); }));
+check("تسوية التكلفة منفصلة عن الربح والمتاح للسحب", await pa.evaluate(function () { const d = ST.days[openDay()]; return ST.curs.TRY.qty.div(ST.curs.TRY.book).toFixed(6) === "38.000000" && d.costAdj.gt(0) && E.realized(d).isZero() && E.withdrawable(d).isZero(); }));
 await pa.click("#main [data-del]");
 await pa.fill("#pbVal", "حذف التجربة");
 await modalOk(pa);
 await pa.waitForFunction(function () { return byType("costadj").length === 0; });
+
+/* ---------- إلغاء اليورو دون فقد بيانات قديمة ---------- */
+const eur = await pa.evaluate(async function () {
+    const keep = clone(settingsRec()), old = clone(keep);
+    old.currencies.push({ code: "EUR", name: "اليورو", symbol: "€", decimals: 2, strength: 4, enabled: true });
+    const add = { id: "legacy-eur", type: "cash", kind: "add", no: "C-E", cur: "EUR", amount: "100", unitCost: "1.1", day: openDay(), at: nowISO() };
+    const shown = function (sec) { go(sec); return /EUR|يورو/.test(document.querySelector("#main").innerText); };
+    const out = {};
+    await commit([old, { id: "rate-EUR-USD", type: "rate", pair: "EUR/USD", buy: "1.14", sell: "1.16" }]);
+    out.unused = ["dashboard", "exchange", "rates", "cashbox", "costs", "count", "pcount", "settings", "reports", "log"].filter(shown);
+    await commit([add]);
+    out.qty = ST.curs.EUR.qty.toFixed(); out.balance = shown("dashboard");
+    go("exchange"); out.inHas = !!document.querySelector('#exInCur option[value="EUR"]'); out.outHas = !!document.querySelector('#exOutCur option[value="EUR"]');
+    const del = clone(records.get("legacy-eur")); del.deleted = true; await commit([del]);
+    out.after = shown("dashboard"); out.kept = records.has("legacy-eur") && records.has("rate-EUR-USD") && settingsRec().currencies.some(function (c) { return c.code === "EUR"; });
+    await commit([keep]);
+    return out;
+});
+check("اليورو لا يظهر في أي شاشة، ورصيده القديم إن وُجد يظهر حتى يُصرف وسجلاته محفوظة", eur.unused.length === 0 && eur.qty === "100" && eur.balance && !eur.inHas && eur.outHas && !eur.after && eur.kept, JSON.stringify(eur));
 
 /* ---------- الجرد ---------- */
 await nav(pa, "count");
