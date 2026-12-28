@@ -42,9 +42,22 @@ Arabic (RTL) single-page web app for a currency-exchange shop. Plain HTML/CSS/JS
 
 ## Phase plan «التطوير بالاستفادة من Work_1» (user, 2026-12-28)
 - One phase at a time, one PR each, stop until the user reviews. Take the idea from Work_1, never its look. Never touch `engine.js` or how profit / average / lira equivalent / snapshots are computed.
-- Phase 1 (v1.4.0): print, exchange page at 1366×768, log actions, function colours. Phase 2: customer receipt (no profit, cost, average or balances on it) and reports. Phase 3: automatic backup, search, shortcuts, filters, price board. Phase 4: Apple spirit and informative motion.
+- Phase 1 (v1.4.0): print, exchange page at 1366×768, log actions, function colours. Phase 2 (customer receipt and reports) was **cancelled by the user (2026-12-28): do not build or propose it**. Phases 3 and 4 were delivered together in one PR at the user's request (v1.5.0).
 - Exchange page: compact header, save button right under the expected profit, rare options below it; it must fit 1366×768 without scrolling (`tests/phase1.mjs`). Nothing may push its fields down.
 - Log table: 9 columns, actions column sticky. Printing: `printReport` sets `@page` landscape when a report has more than 7 columns.
+
+## Phases 3 and 4 (v1.5.0)
+- Per-device settings live in localStorage only, never in records, backup or sync: `sx_backup_state`, `sx_telegram` (bot token), `sx_font`, `sx_density`. The folder handle is in the `meta` store (`backupFolder`).
+- Automatic backup: `commit()` → `queueAutoBackup` (after a day close, and at the first save of each day; managers only) → `runBackup`: chosen folder and / or Telegram, otherwise a download. `writeToFolder` never overwrites a file holding more records. Restore reads `.json` and `.json.gz` (`readBackupText`).
+- Telegram is off by default; the user must pick the chat in a dialog that warns about password hashes and groups. CSP allows `https://api.telegram.org` in `connect-src` only.
+- `openSearch()` (Ctrl+K, top bar), text folded by `fold()`. Exchange shortcuts by `event.code`: Alt+1…9 pair, Alt+S swap, Alt+R same currencies as the last operation (never its amount). Off while a dialog or the board is open.
+- Log: `f.period`, `f.min/max`, `f.by`, one removable chip per condition (`logChips`).
+- Count by notes: `settings.denoms[CUR]` (defaults `DEFAULT_NOTES` at read time), saved as `lines[].notes`; only fills «الفعلي».
+- New record type `pricelog` (`pair, buy, sell, oldBuy, oldSell, at`), written with the rates save; the engine ignores it.
+- Customer board (`boardData` / `openBoard` / `boardImage`): rates only; `tests/phase34.mjs` proves no profit, cost or balance on screen or in the image.
+- Motion only when it carries information: `ui.flash` + `data-rec` (saved row), `ui.delta` (balance change), toast time bar, `activityHTML` (interactive profit chart, numbers from `E.realized` only). Font sizes are `calc(px * var(--k))`: use the `--fs-*` tokens so the device font size applies.
+- On ≤640 the theme button is hidden from the top bar (it stays in «المزيد» and settings) to make room for search.
+- After an async save use `renderSoft()`, not `render()`, when the user may already be typing (this was the cause of the flaky `profit-lira` test).
 
 ## Domain decisions (by the user)
 - Currencies in display order: الليرة السورية الجديدة (SYP, display currency) → الدولار (USD, accounting base) → الليرة التركية (TRY).
@@ -99,4 +112,4 @@ Arabic (RTL) single-page web app for a currency-exchange shop. Plain HTML/CSS/JS
 - The user writes in Arabic; answer in Arabic.
 - Ask the user ONLY with the clickable question bar (AskUserQuestion), **in Arabic**, options with the recommended one first — never a numbered text list of questions.
 - Develop on the session branch, the user merges.
-- Verify: `node --check script.js`, `node tests/engine.test.js`, `node tests/smoke.mjs`, `node tests/hardening.mjs`, `node tests/profit-lira.mjs`, `node tests/phase1.mjs`, `node tests/compat.mjs` (a fake 1.3.0 backup must give identical numbers); for sync or rules changes also `EMU_DIR=… node tests/sync-emulator.mjs` (official Firestore emulator, setup in the file header).
+- Verify: `node --check script.js`, `node tests/engine.test.js`, `node tests/smoke.mjs`, `node tests/hardening.mjs`, `node tests/profit-lira.mjs`, `node tests/phase1.mjs`, `node tests/phase34.mjs`, `node tests/compat.mjs` (a fake 1.3.0 backup must give identical numbers); for sync or rules changes also `EMU_DIR=… node tests/sync-emulator.mjs` (official Firestore emulator, setup in the file header).
