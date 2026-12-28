@@ -12,7 +12,7 @@
 
 const E = window.SXEngine;
 const D = E.Decimal;
-const APP_VERSION = "1.2.0";
+const APP_VERSION = "1.2.1";
 const DB_NAME = "smart_exchange";
 const DB_VERSION = 1;
 const BACKUP_FORMAT = "smart-exchange-backup";
@@ -45,8 +45,10 @@ function group(s) {
     const out = (neg ? "-" : "") + i + (parts[1] ? "." + parts[1] : "");
     return out === "-0" ? "0" : out;
 }
+/* بقايا القسمة (394.49999… = 394.5) تُزال قبل تقريب العرض */
+function clean(x) { return E.dec(x).toDecimalPlaces(20); }
 function fmt(x, dp) {
-    const d = E.dec(x);
+    const d = dp === undefined ? E.dec(x) : clean(x);
     return group(dp === undefined ? d.toFixed() : d.toFixed(dp));
 }
 function fmtTrim(x, maxDp) { return group(E.dec(x).toDecimalPlaces(maxDp === undefined ? 8 : maxDp).toFixed()); }
@@ -57,7 +59,10 @@ function fmtCur(x, code, dp) {
 }
 function fmtUSD(x) { return fmtCur(x, S.base, 2); }
 function cls(x) { const d = E.dec(x); return d.gt(0) ? "pos" : d.lt(0) ? "neg" : ""; }
-function dispRate() { return ST && ST.refs[S.display]; }
+/* سعر تحويل الدولار إلى الليرة في العرض: متوسط تكلفة الليرة في الصندوق (engine.js) */
+function dispRate() { return ST && E.displayRate(ST, S); }
+/* السعر المرجعي (منتصف الشراء والبيع): لقيم السوق فقط، مثل الأرباح غير المحققة وهامش السعر */
+function marketRate() { return ST && ST.refs[S.display]; }
 /* المبالغ المحاسبية (بالدولار) تُعرض بالليرة أولاً ثم الدولار */
 function money(usd, rate, opts) {
     const r = rate === undefined ? dispRate() : (rate ? E.dec(rate) : null);
@@ -66,12 +71,33 @@ function money(usd, rate, opts) {
     if (!r) return '<span class="' + c + '">' + fmtUSD(d) + "</span>";
     return '<span class="' + c + '">' + fmtCur(d.times(r), S.display) + '</span> <span class="muted small">(' + fmtUSD(d) + ")</span>";
 }
+/* ربح معروف بالعملتين: مجموع العمليات بالليرة كما هو، دون إعادة تحويل */
+function moneyBoth(usd, syp, opts) {
+    const d = E.dec(usd), y = E.dec(syp);
+    return '<span class="' + (opts && opts.noColor ? "" : cls(d)) + '">' + (dispRate() ? fmtCur(y, S.display) + '</span> <span class="muted small">(' + fmtUSD(d) + ")</span>" : fmtUSD(d) + "</span>");
+}
+function moneyBothText(usd, syp) {
+    return (dispRate() ? fmt(syp, E.decimalsOf(S, S.display)) + " " + sym(S.display) + " / " : "") + fmt(usd, 2) + " " + sym(S.base);
+}
+/* مبلغ محفوظ في ملخص إقفال: بالليرة كما حُفظ، والإقفالات القديمة بسعر إقفالها */
+function snapSyp(s, field) {
+    const saved = E.parse(s[field + "Display"]), rate = E.parse(s.displayRate);
+    return saved || (rate ? (field === "net" ? E.realized(s) : E.dec(s[field])).times(rate) : null);
+}
+function snapMoney(s, field, opts) {
+    const usd = field === "net" ? E.realized(s) : E.dec(s[field]), y = snapSyp(s, field);
+    return y ? moneyBoth(usd, y, opts) : money(usd, null, opts);
+}
+function snapMoneyText(s, field) {
+    const usd = field === "net" ? E.realized(s) : E.dec(s[field]), y = snapSyp(s, field);
+    return y ? moneyBothText(usd, y) : moneyText(usd, null);
+}
 function moneyText(usd, rate) {
     const r = rate === undefined ? dispRate() : (rate ? E.dec(rate) : null);
     const d = E.dec(usd);
     return (r ? fmt(d.times(r), E.decimalsOf(S, S.display)) + " " + sym(S.display) + " / " : "") + fmt(d, 2) + " " + sym(S.base);
 }
-function numOut(x, dp) { return Number(E.dec(x).toFixed(dp === undefined ? 2 : dp)); }
+function numOut(x, dp) { return Number(clean(x).toFixed(dp === undefined ? 2 : dp)); }
 function fmtDay(day) { if (!day) return ""; const p = day.split("-"); return p[2] + "/" + p[1] + "/" + p[0]; }
 function fmtTime(iso) { return iso ? E.clockOf(Date.parse(iso), S.timeZone).time : ""; }
 function fmtDateTime(iso) {
@@ -990,7 +1016,7 @@ function renderDashboard(main) {
     const quick = function (sec, sub) { return '<button type="button" class="quick s-' + sec + '" data-go="' + sec + '"><span class="l-ic"><i class="ti ti-' + SECTION_ICONS[sec] + '"></i></span><span class="l-txt"><b>' + SECTION_NAMES[sec] + "</b><small>" + sub + "</small></span></button>"; };
     /* ترتيب الأولويات: ربح اليوم والأرصدة ← ما يحتاج إجراءً ← الأرباح ← الاختصارات ← الرسوم */
     main.innerHTML = '<div class="bento"><section class="hero"><div class="hero-text"><div class="hero-top"><h2>صافي أرباح اليوم</h2><span class="hero-day">' + fmtDay(today) + "</span></div>" +
-        '<div class="hero-value ' + cls(net) + '">' + (dispRate() ? fmtCur(net.times(dispRate()), S.display) : fmtUSD(net)) + "</div>" +
+        '<div class="hero-value ' + cls(net) + '">' + (dispRate() ? fmtCur(a.sypEquivalent, S.display) : fmtUSD(net)) + "</div>" +
         (dispRate() ? '<div class="hero-sub">' + fmtUSD(net) + "</div>" : "") +
         '<div class="hero-chips">' + chip("أرباح", fmtUSD(a.profit), "pos") + chip("خسائر", fmtUSD(a.loss), "neg") + (a.income.isZero() ? "" : chip("رسوم وإضافات", fmtUSD(a.income), "pos")) + chip("العمليات", a.count) + "</div>" +
         (can("exchange") ? '<button class="btn hero-cta big" data-go="exchange"><i class="ti ti-arrows-exchange"></i>عملية صرافة جديدة</button>' : "") + '</div><div class="hero-art">' + vaultArt() + "</div></section>" +
@@ -998,9 +1024,9 @@ function renderDashboard(main) {
         globalAlerts() +
         '<h3 class="sec-title">الأرباح</h3><div class="grid g4 keep2 dash">' +
         '<div class="kpi gold"><div class="label">المتاح للسحب</div><div class="value">' + money(available) + '</div><div class="sub">سُحب ' + fmtUSD(withdrawn) + "</div></div>" +
-        '<div class="kpi profit"><div class="label">هذا الشهر</div><div class="value">' + money(E.realized(month)) + '</div><div class="sub">' + month.count + " عملية</div></div>" +
-        '<div class="kpi profit"><div class="label">الإجمالي التراكمي</div><div class="value">' + money(E.realized(all)) + '</div><div class="sub">' + all.count + " عملية</div></div>" +
-        '<div class="kpi info"><div class="label">غير محققة</div><div class="value">' + money(unreal.total) + '</div><div class="sub">بالسعر المرجعي، ليست ربحاً</div></div></div>' +
+        '<div class="kpi profit"><div class="label">هذا الشهر</div><div class="value">' + moneyBoth(E.realized(month), month.sypEquivalent) + '</div><div class="sub">' + month.count + " عملية</div></div>" +
+        '<div class="kpi profit"><div class="label">الإجمالي التراكمي</div><div class="value">' + moneyBoth(E.realized(all), all.sypEquivalent) + '</div><div class="sub">' + all.count + " عملية</div></div>" +
+        '<div class="kpi info"><div class="label">غير محققة</div><div class="value">' + money(unreal.total, marketRate()) + '</div><div class="sub">بالسعر المرجعي، ليست ربحاً</div></div></div>' +
         '<h3 class="sec-title">اختصارات</h3><div class="quicks">' + quick("rates", "الشراء والبيع") + quick("count", "الفعلي مقابل المسجل") + quick("close", "ترحيل النتيجة") + quick("reports", "طباعة وExcel") + "</div>" +
         (last ? '<div class="card last-op"><span class="l-ic s-log"><i class="ti ti-history"></i></span><div><small>آخر عملية <span class="ltr">' + esc(last.no) + "</span> · " + esc(fmtDateTime(last.at)) + "</small><b>استلام " + fmtCur(last.inAmt, last.inCur) + " · تسليم " + fmtCur(last.outAmt, last.outCur) + "</b></div></div>" : "") +
         '<div class="card"><h3>الأرباح اليومية (آخر 30 يوماً)</h3>' + barChart(days30, { fmt: fmtUsd, title: "الأرباح اليومية", wide: true }) + "</div>" +
@@ -1051,7 +1077,7 @@ function renderMore(main) {
     const hasOpen = hasOpening();
     const items = [
         { sec: "rates", title: "أسعار الصرف", sub: lastRate ? "آخر تعديل " + fmtDateTime(lastRate) : "أسعار الشراء والبيع لكل زوج", icon: "chart-candle" },
-        { sec: "pnl", title: "الأرباح والخسائر", sub: "صافي اليوم: " + moneyText(E.realized(a)), icon: "trending-up" },
+        { sec: "pnl", title: "الأرباح والخسائر", sub: "صافي اليوم: " + moneyBothText(E.realized(a), a.sypEquivalent), icon: "trending-up" },
         { sec: "close", title: "إقفال اليوم", sub: "اليوم المفتوح " + fmtDay(today) + " · ترحيل الأرباح", icon: "lock", badge: stale.length ? "إعادة اعتماد" : (pendingDays.length ? pendingDays.length + " غير مقفل" : "") },
         { sec: "register", title: "سجل الأرباح المرحّلة", sub: closedCount ? closedCount + " يوماً مقفلاً · الإجمالي الشهري والسنوي" : "نتائج الأيام المقفلة", icon: "notebook" },
         { sec: "withdraw", title: "سحب الأرباح", sub: "السحوبات والأرباح المتبقية", icon: "moneybag" },
@@ -1150,7 +1176,7 @@ function renderRates(main) {
         '<div id="ratesIssues"></div><div class="card">' + ratesTable(uiPairs(S), draft, S, editable) +
         '<p class="muted small">الاتجاه: «1 أساس = س مقابل». إذا استلم الصراف العملة الأساس فهو يشتريها بسعر الشراء، وإذا سلّمها فهو يبيعها بسعر البيع.</p>' +
         (editable ? '<div class="row"><button class="btn primary big" data-act="save-rates">حفظ الأسعار</button><span class="muted small" id="ratesMsg"></span></div>' : '<div class="alert info">عرض فقط — تعديل الأسعار للمدير.</div>') + "</div>" +
-        '<div class="card"><h3>أسعار التقييم المرجعية</h3><p class="muted small">تُستخدم لتقييم العملات بالدولار وحساب الأرباح وتحويلها إلى الليرة. الافتراضي: منتصف سعري الشراء والبيع مع الدولار (يمكن تجاوزه من الإعدادات). يُحفظ السعر المرجعي مع كل عملية فلا تتغير نتائجها لاحقاً.</p>' +
+        '<div class="card"><h3>أسعار التقييم المرجعية</h3><p class="muted small">تُستخدم لتقييم العملات بالدولار. أما تحويل الأرباح إلى الليرة فبمتوسط تكلفة الليرة، لا بهذه الأسعار. الافتراضي: منتصف سعري الشراء والبيع مع الدولار (يمكن تجاوزه من الإعدادات). يُحفظ السعر المرجعي مع كل عملية فلا تتغير نتائجها لاحقاً.</p>' +
         '<div class="table-wrap"><table><thead><tr><th>العملة</th><th>وحدات لكل 1 دولار</th><th>المصدر</th></tr></thead><tbody>' +
         curs(S).map(function (c) {
             const r = refs[c.code];
@@ -1228,6 +1254,7 @@ function exCalc(f) {
     res.bookCost = bookCost; res.effCost = effCost; res.valueIn = valueIn; res.manualUnit = manualUnit;
     res.profit = valueIn.minus(effCost);
     res.valuation = effCost.minus(bookCost);
+    res.sypRate = E.opDisplayRate(S.display, f.inCur, f.outCur, inA, outA, valueIn, effCost, (res0 && res0.sypRate) || dispRate());
     res.margin = refIn && refOut ? inA.div(refIn).minus(outA.div(refOut)) : null;
     res.effRate = E.rateFromAmounts(S, f.inCur, f.outCur, inA, outA);
     res.overdraw = outA.gt(available);
@@ -1341,7 +1368,7 @@ function exUpdatePreview() {
     const q = $("#exQuick");
     if (q) {
         q.className = "quick-profit " + (r.ok ? cls(r.profit) : "");
-        q.innerHTML = r.ok ? "<span>الربح المتوقع</span> " + money(r.profit) + (r.overdraw ? ' — <span class="neg">الرصيد غير كافٍ</span>' : "") : "";
+        q.innerHTML = r.ok ? "<span>الربح المتوقع</span> " + money(r.profit, r.sypRate) + (r.overdraw ? ' — <span class="neg">الرصيد غير كافٍ</span>' : "") : "";
     }
     ["#exInAmt", "#exRate", "#exOutAmt"].forEach(function (id) {
         const el = $(id), v = el.value.trim();
@@ -1356,20 +1383,21 @@ function renderExSide(r) {
     r = r || exCalc(f);
     const prof = r.ok ? r.profit : null;
     box.innerHTML = "<h3>المعاينة الفورية</h3>" +
-        '<div class="profit-box ' + (prof ? cls(prof) : "") + '"><div class="muted small">الربح أو الخسارة المتوقعة</div><div class="big">' + (prof ? money(prof) : "—") + "</div></div>" +
+        '<div class="profit-box ' + (prof ? cls(prof) : "") + '"><div class="muted small">الربح أو الخسارة المتوقعة</div><div class="big">' + (prof ? money(prof, r.sypRate) : "—") + "</div></div>" +
         "<dl>" +
         "<dt>رصيد " + esc(curName(f.outCur)) + " المتاح</dt><dd class=\"" + (r.overdraw ? "neg" : "") + '">' + fmt(r.available, E.decimalsOf(S, f.outCur)) + " " + esc(sym(f.outCur)) + "</dd>" +
         "<dt>رصيد " + esc(curName(f.inCur)) + " الحالي</dt><dd>" + fmt(E.cashOf(ST.curs[f.inCur]), E.decimalsOf(S, f.inCur)) + " " + esc(sym(f.inCur)) + "</dd>" +
         "<dt>متوسط تكلفة " + esc(curName(f.outCur)) + "</dt><dd>" + esc(fmtCostRate(r.unit, f.outCur)) + "</dd>" +
         (r.ok ? "<dt>سعر التكلفة المستخدم</dt><dd>" + esc(r.manualUnit ? fmtCostRate(r.manualUnit, f.outCur) + " (يدوي)" : fmtCostRate(r.unit, f.outCur)) + "</dd>" +
-            "<dt>التكلفة الدفترية للمسلَّم</dt><dd>" + fmt(r.bookCost, 2) + " $</dd>" +
-            "<dt>قيمة المستلم بالدولار</dt><dd>" + fmt(r.valueIn, 2) + " $</dd>" +
-            (r.manualUnit ? "<dt>تسوية تقييم (منفصلة)</dt><dd class=\"" + cls(r.valuation) + '">' + fmt(r.valuation, 2) + " $</dd>" : "") +
-            (r.margin ? "<dt>هامش السعر مقابل المرجع</dt><dd>" + fmt(r.margin, 2) + " $</dd>" : "") : "") +
+            "<dt>التكلفة الدفترية للمسلَّم</dt><dd>" + money(r.bookCost, r.sypRate, { noColor: true }) + "</dd>" +
+            "<dt>قيمة المستلم</dt><dd>" + money(r.valueIn, r.sypRate, { noColor: true }) + "</dd>" +
+            (r.manualUnit ? "<dt>تسوية تقييم (منفصلة)</dt><dd>" + money(r.valuation, r.sypRate) + "</dd>" : "") +
+            (r.margin ? "<dt>هامش السعر مقابل المرجع</dt><dd>" + money(r.margin, r.refs[S.display] || null, { noColor: true }) + "</dd>" : "") : "") +
         "</dl>" +
         (r.overdraw ? '<div class="alert bad" style="margin-top:10px">المبلغ الناتج أكبر من الرصيد المتاح.</div>' : "") +
         (r.ok && r.margin && !r.margin.minus(r.profit).abs().lt("0.01") ? '<p class="muted small">الفرق بين هامش السعر والربح المحاسبي سببه أن تكلفة العملة المسلَّمة (متوسط شرائها) تختلف عن سعرها المرجعي.</p>' : "") +
-        '<p class="muted small">الأرباح بالدولار (عملة القياس) ومقابلها بالليرة بالسعر المرجعي ' + (dispRate() ? fmtTrim(dispRate(), 4) : "—") + ".</p>";
+        '<p class="muted small">الأرباح بالدولار (عملة القياس)، ومقابلها بالليرة بسعر ' + (r.ok && r.sypRate ? fmtTrim(r.sypRate, 4) : dispRate() ? fmtTrim(dispRate(), 4) : "—") +
+        (f.outCur === S.display ? " (تكلفة الليرة المسلَّمة)" : f.inCur === S.display && r.ok ? " (سعر تقييم الليرة المستلمة)" : " (متوسط تكلفة الليرة)") + ".</p>";
 }
 async function exSave() {
     const f = ui.ex;
@@ -1427,7 +1455,7 @@ async function exSave() {
             }
         });
         const res = nextState.results[rec.id];
-        toast("تم حفظ العملية <b>" + esc(rec.no) + "</b> — " + (res ? money(res.profit) : ""), "ok");
+        toast("تم حفظ العملية <b>" + esc(rec.no) + "</b> — " + (res ? money(res.profit, res.sypRate) : ""), "ok");
         if (editing) {
             const stale = staleCloses();
             if (stale.length) toast("تأثرت أيام مقفلة لاحقة وتحتاج إعادة اعتماد: " + stale.map(fmtDay).join("، "), "warn", 8000);
@@ -1887,9 +1915,9 @@ function renderLog(main) {
     const f = ui.logFilter;
     const list = filteredOps();
     const limit = f.limit || 300;
-    let total = E.ZERO;
-    list.forEach(function (r) { const x = ST.results[r.id]; if (x && !r.deleted) total = total.plus(x.profit); });
-    main.innerHTML = pageHead("سجل العمليات", list.length + " عملية — صافي النتيجة: " + money(total)) +
+    let total = E.ZERO, totalSyp = E.ZERO;
+    list.forEach(function (r) { const x = ST.results[r.id]; if (x && !r.deleted) { total = total.plus(x.profit); totalSyp = totalSyp.plus(x.profitDisplay || E.ZERO); } });
+    main.innerHTML = pageHead("سجل العمليات", list.length + " عملية — صافي النتيجة: " + moneyBoth(total, totalSyp)) +
         '<details class="card" id="lfBox"' + (window.innerWidth > 860 || Object.keys(f).some(function (k) { return f[k] && k !== "limit"; }) ? " open" : "") + '><summary>البحث والتصفية</summary><div class="grid g4" style="margin-top:10px">' +
         '<label class="field"><span>رقم العملية</span><input id="lfNo" value="' + esc(f.no || "") + '"></label>' +
         '<label class="field"><span>من تاريخ</span><input id="lfFrom" type="date" value="' + esc(f.from || "") + '"></label>' +
@@ -1995,8 +2023,8 @@ function renderPnl(main) {
     ops.forEach(function (r) {
         const x = ST.results[r.id]; if (!x) return;
         const k = E.pairOf(S, r.inCur, r.outCur).key;
-        const b = byPair[k] || (byPair[k] = { n: 0, profit: E.ZERO, loss: E.ZERO, net: E.ZERO });
-        b.n++; b.net = b.net.plus(x.profit);
+        const b = byPair[k] || (byPair[k] = { n: 0, profit: E.ZERO, loss: E.ZERO, net: E.ZERO, syp: E.ZERO });
+        b.n++; b.net = b.net.plus(x.profit); b.syp = b.syp.plus(x.profitDisplay || E.ZERO);
         if (x.profit.gt(0)) b.profit = b.profit.plus(x.profit); else b.loss = b.loss.plus(x.profit.neg());
         if (x.margin) margin = margin.plus(x.margin);
     });
@@ -2007,15 +2035,15 @@ function renderPnl(main) {
         '<div class="seg" style="margin-bottom:14px">' + Object.keys(periods).map(function (k) { return '<button data-per="' + k + '" class="' + (per === k ? "on" : "") + '">' + periods[k] + "</button>"; }).join("") + "</div>" +
         "<h3>" + esc(rg.label) + "</h3>" +
         '<div class="grid g4" style="margin-bottom:16px">' +
-        '<div class="kpi profit"><div class="label">أرباح العمليات الموجبة</div><div class="value pos">' + money(t.profit, undefined, { noColor: true }) + "</div></div>" +
-        '<div class="kpi loss"><div class="label">خسائر العمليات السالبة</div><div class="value neg">' + money(t.loss, undefined, { noColor: true }) + "</div></div>" +
-        '<div class="kpi ' + (E.realized(t).lt(0) ? "loss" : "profit") + '"><div class="label">صافي الأرباح المحققة</div><div class="value">' + money(E.realized(t)) + '</div><div class="sub">' + t.count + " عملية</div></div>" +
-        '<div class="kpi info"><div class="label">هامش السعر مقابل المرجع</div><div class="value">' + money(margin) + '</div><div class="sub">للمقارنة مع الربح المحاسبي</div></div></div>' +
+        '<div class="kpi profit"><div class="label">أرباح العمليات الموجبة</div><div class="value pos">' + moneyBoth(t.profit, t.profitSyp, { noColor: true }) + "</div></div>" +
+        '<div class="kpi loss"><div class="label">خسائر العمليات السالبة</div><div class="value neg">' + moneyBoth(t.loss, t.lossSyp, { noColor: true }) + "</div></div>" +
+        '<div class="kpi ' + (E.realized(t).lt(0) ? "loss" : "profit") + '"><div class="label">صافي الأرباح المحققة</div><div class="value">' + moneyBoth(E.realized(t), t.sypEquivalent) + '</div><div class="sub">' + t.count + " عملية</div></div>" +
+        '<div class="kpi info"><div class="label">هامش السعر مقابل المرجع</div><div class="value">' + money(margin, marketRate()) + '</div><div class="sub">للمقارنة مع الربح المحاسبي</div></div></div>' +
         '<div class="card"><h3>النتيجة المفصلة</h3><div class="table-wrap"><table><tbody>' +
-        "<tr><td>أرباح عمليات الصرافة</td><td class=\"num\">" + money(t.profit) + "</td></tr>" +
-        "<tr><td>خسائر العمليات</td><td class=\"num\">" + money(t.loss.neg()) + "</td></tr>" +
-        "<tr><td>أرباح الرسوم والمبالغ الإضافية</td><td class=\"num\">" + money(t.income) + "</td></tr>" +
-        '<tr class="total"><td>صافي الأرباح المحققة</td><td class="num">' + money(E.realized(t)) + "</td></tr>" +
+        "<tr><td>أرباح عمليات الصرافة</td><td class=\"num\">" + moneyBoth(t.profit, t.profitSyp) + "</td></tr>" +
+        "<tr><td>خسائر العمليات</td><td class=\"num\">" + moneyBoth(t.loss.neg(), t.lossSyp.neg()) + "</td></tr>" +
+        "<tr><td>أرباح الرسوم والمبالغ الإضافية</td><td class=\"num\">" + moneyBoth(t.income, t.incomeSyp) + "</td></tr>" +
+        '<tr class="total"><td>صافي الأرباح المحققة</td><td class="num">' + moneyBoth(E.realized(t), t.sypEquivalent) + "</td></tr>" +
         "<tr><td>فروقات الجرد المعتمدة</td><td class=\"num\">" + money(t.inventory) + "</td></tr>" +
         "<tr><td>تسويات التكلفة (خارج الربح)</td><td class=\"num\">" + money(t.costAdj) + "</td></tr>" +
         "<tr><td>فرق التكلفة اليدوية (خارج الربح)</td><td class=\"num\">" + money(t.valuation) + "</td></tr>" +
@@ -2025,14 +2053,14 @@ function renderPnl(main) {
         "<tr><td>إضافات رأس المال / سحوبات الصندوق (ليست ربحاً)</td><td class=\"num\">" + fmtUSD(t.capitalIn) + " / " + fmtUSD(t.capitalOut) + "</td></tr>" +
         "<tr><td>إضافات رصيد غير نقدية (ليست ربحاً)</td><td class=\"num\">" + fmtUSD(t.nonCashIn) + "</td></tr>" +
         '<tr class="total"><td>الأرباح المتبقية القابلة للسحب (كل الفترات)</td><td class="num">' + money(E.withdrawable(lifetime)) + "</td></tr>" +
-        "<tr><td>أرباح غير محققة حالياً (إعادة تقييم الأرصدة)</td><td class=\"num\">" + money(unreal.total) + "</td></tr>" +
+        "<tr><td>أرباح غير محققة حالياً (إعادة تقييم الأرصدة)</td><td class=\"num\">" + money(unreal.total, marketRate()) + "</td></tr>" +
         "</tbody></table></div>" +
         '<p class="muted small">المتبقي للسحب = صافي الأرباح المحققة + فروقات الجرد − السحوبات. تسويات التكلفة لا تدخل فيه، وأثرها يظهر في أرباح العمليات اللاحقة عبر المتوسط الجديد.</p><p class="muted small">سياسة الاعتراف بالأرباح الحالية: ' + (S.valuation === "cost" ? "«عند العودة إلى الدولار» — تبديل عملتين غير الدولار لا يحقق ربحاً حتى تُستبدل العملة بدولار." : "«التقييم المرجعي» — العملة المستلمة تُقيَّم بالسعر المرجعي وقت العملية، والربح = قيمتها − التكلفة الدفترية للعملة المسلّمة.") + " يختلف هامش السعر عن الربح المحاسبي حين تختلف تكلفة شراء العملة المسلّمة عن سعرها المرجعي الحالي.</p></div>" +
         identityCard() +
         '<div class="card"><h3>الأرباح حسب زوج العملات</h3><div class="table-wrap"><table><thead><tr><th>الزوج</th><th>العمليات</th><th>الأرباح</th><th>الخسائر</th><th>الصافي</th></tr></thead><tbody>' +
         (Object.keys(byPair).length ? Object.keys(byPair).sort().map(function (k) {
             const b = byPair[k];
-            return '<tr><td class="ltr">' + esc(k) + "</td><td>" + b.n + '</td><td class="num pos">' + fmt(b.profit, 2) + '</td><td class="num neg">' + fmt(b.loss, 2) + '</td><td class="num">' + money(b.net) + "</td></tr>";
+            return '<tr><td class="ltr">' + esc(k) + "</td><td>" + b.n + '</td><td class="num pos">' + fmt(b.profit, 2) + '</td><td class="num neg">' + fmt(b.loss, 2) + '</td><td class="num">' + moneyBoth(b.net, b.syp) + "</td></tr>";
         }).join("") : '<tr><td colspan="5" class="empty">لا توجد عمليات في هذه الفترة</td></tr>') + "</tbody></table></div></div>" +
         '<div class="card"><h3>الأرباح غير المحققة حسب العملة</h3><div class="table-wrap"><table><thead><tr><th>العملة</th><th>الرصيد</th><th>القيمة الدفترية $</th><th>القيمة بالسعر المرجعي $</th><th>الفرق</th></tr></thead><tbody>' +
         curs(S).map(function (c) {
@@ -2050,10 +2078,10 @@ function snapshotTable(snap) {
     const rate = E.parse(snap.displayRate);
     return '<div class="kv">' +
         "<div>عدد العمليات</div><div>" + snap.count + "</div>" +
-        "<div>إجمالي الأرباح</div><div>" + money(snap.profit, rate, { noColor: true }) + "</div>" +
-        "<div>إجمالي الخسائر</div><div>" + money(snap.loss, rate, { noColor: true }) + "</div>" +
-        "<div>الرسوم والمبالغ الإضافية</div><div>" + money(snap.income || "0", rate) + "</div>" +
-        "<div>صافي الأرباح المحققة</div><div>" + money(E.realized(snap), rate) + "</div>" +
+        "<div>إجمالي الأرباح</div><div>" + snapMoney(snap, "profit", { noColor: true }) + "</div>" +
+        "<div>إجمالي الخسائر</div><div>" + snapMoney(snap, "loss", { noColor: true }) + "</div>" +
+        "<div>الرسوم والمبالغ الإضافية</div><div>" + snapMoney(snap, "income") + "</div>" +
+        "<div>صافي الأرباح المحققة</div><div>" + snapMoney(snap, "net") + "</div>" +
         "<div>تسويات التكلفة (خارج الربح)</div><div>" + money(E.adjustments(snap), rate) + "</div>" +
         "<div>فروقات الجرد</div><div>" + money(snap.inventory, rate) + "</div>" +
         "<div>سحوبات الأرباح</div><div>" + fmtUSD(snap.withdrawals) + "</div>" +
@@ -2084,7 +2112,7 @@ function renderClose(main) {
             '<button class="btn primary" data-act="reapprove"' + (allowed ? "" : " disabled") + ">إعادة اعتماد بالترتيب</button></div></div>" : "") +
         (reopened.length ? '<div class="card"><h3>أيام معاد فتحها</h3><div class="table-wrap"><table><thead><tr><th>اليوم</th><th>سبب إعادة الفتح</th><th>بواسطة</th><th>النتيجة السابقة</th><th></th></tr></thead><tbody>' +
             reopened.map(function (c) {
-                return "<tr><td>" + fmtDay(c.day) + '</td><td class="wrap">' + esc(c.reopenReason || "") + "</td><td>" + esc(c.reopenedBy || "") + "</td><td>" + money(E.realized(c.snapshot), E.parse(c.snapshot.displayRate)) + '</td><td><button class="btn sm primary" data-reclose="' + c.day + '"' + (allowed ? "" : " disabled") + ">إعادة الإقفال</button></td></tr>";
+                return "<tr><td>" + fmtDay(c.day) + '</td><td class="wrap">' + esc(c.reopenReason || "") + "</td><td>" + esc(c.reopenedBy || "") + "</td><td>" + snapMoney(c.snapshot, "net") + '</td><td><button class="btn sm primary" data-reclose="' + c.day + '"' + (allowed ? "" : " disabled") + ">إعادة الإقفال</button></td></tr>";
             }).join("") + "</tbody></table></div></div>" : "") +
         '<div class="card"><h3>إعادة فتح يوم مقفل</h3><div class="row"><select id="reDay" style="width:auto">' +
         byType("close").filter(function (c) { return c.status === "closed"; }).sort(function (a, b) { return a.day < b.day ? 1 : -1; }).map(function (c) { return '<option value="' + c.day + '">' + fmtDay(c.day) + "</option>"; }).join("") +
@@ -2169,16 +2197,16 @@ function renderRegister(main) {
     let cum = E.ZERO, cumD = E.ZERO;
     const months = {}, years = {};
     const body = rows.map(function (c) {
-        const s = c.snapshot, rate = E.parse(s.displayRate), net = E.realized(s);
-        cum = cum.plus(net); cumD = cumD.plus(rate ? net.times(rate) : E.ZERO);
+        const s = c.snapshot, netSyp = snapSyp(s, "net"), net = E.realized(s);
+        cum = cum.plus(net); cumD = cumD.plus(netSyp || E.ZERO);
         const m = c.day.slice(0, 7), y = c.day.slice(0, 4);
         [[months, m], [years, y]].forEach(function (pair) {
             const o = pair[0][pair[1]] || (pair[0][pair[1]] = { count: 0, profit: E.ZERO, loss: E.ZERO, net: E.ZERO, disp: E.ZERO });
-            o.count += Number(s.count); o.profit = o.profit.plus(s.profit); o.loss = o.loss.plus(s.loss); o.net = o.net.plus(net); o.disp = o.disp.plus(rate ? net.times(rate) : E.ZERO);
+            o.count += Number(s.count); o.profit = o.profit.plus(s.profit); o.loss = o.loss.plus(s.loss); o.net = o.net.plus(net); o.disp = o.disp.plus(netSyp || E.ZERO);
         });
         const status = c.status === "reopened" ? '<span class="badge warn">معاد فتحه</span>' : (stale.indexOf(c.day) >= 0 ? '<span class="badge warn">يحتاج إعادة اعتماد</span>' : '<span class="badge ok">معتمد</span>');
         return "<tr><td>" + fmtDay(c.day) + "</td><td>" + s.count + '</td><td class="num pos">' + fmt(s.profit, 2) + '</td><td class="num neg">' + fmt(s.loss, 2) + '</td><td class="num ' + cls(net) + '">' + fmt(net, 2) +
-            '</td><td class="num ' + cls(net) + '">' + (rate ? fmt(net.times(rate), E.decimalsOf(S, S.display)) : "—") + '</td><td class="num">' + fmt(cum, 2) + "</td><td>" + status + (c.auto ? ' <span class="badge">تلقائي</span>' : "") +
+            '</td><td class="num ' + cls(net) + '">' + (netSyp ? fmt(netSyp, E.decimalsOf(S, S.display)) : "—") + '</td><td class="num">' + fmt(cum, 2) + "</td><td>" + status + (c.auto ? ' <span class="badge">تلقائي</span>' : "") +
             '</td><td><button class="btn sm" data-detail="' + c.day + '">تفاصيل</button><button class="btn sm" data-print="' + c.day + '">طباعة</button></td></tr>';
     }).join("");
     const aggTable = function (title, obj, labelFn) {
@@ -2190,7 +2218,7 @@ function renderRegister(main) {
     main.innerHTML = pageHead("سجل الأرباح اليومية", "نتائج الأيام المقفلة محفوظة بصورة مستقلة كما اعتُمدت وقت الإقفال.") +
         '<div class="card"><div class="row"><label class="field"><span>من</span><input type="date" id="rgFrom" value="' + esc(f.from || "") + '"></label><label class="field"><span>إلى</span><input type="date" id="rgTo" value="' + esc(f.to || "") + '"></label>' +
         '<span class="spacer"></span><button class="btn" data-act="xlsx">تصدير Excel</button><button class="btn" data-act="print">طباعة</button></div></div>' +
-        '<div class="kpi" style="margin-bottom:16px"><div class="label">الأرباح التراكمية المرحّلة</div><div class="value">' + money(cum, null) + ' <span class="muted small">≈ ' + fmtCur(cumD, S.display) + " (بأسعار أيام الإقفال)</span></div></div>" +
+        '<div class="kpi" style="margin-bottom:16px"><div class="label">الأرباح التراكمية المرحّلة</div><div class="value">' + money(cum, null) + ' <span class="muted small">≈ ' + fmtCur(cumD, S.display) + " (كما اعتُمدت عند الإقفال)</span></div></div>" +
         '<div class="table-wrap" style="margin-bottom:16px"><table><thead><tr><th>التاريخ</th><th>العمليات</th><th>الأرباح $</th><th>الخسائر $</th><th>الصافي $</th><th>الصافي ' + esc(sym(S.display)) + "</th><th>التراكمي $</th><th>الحالة</th><th></th></tr></thead><tbody>" +
         (body || '<tr><td colspan="9" class="empty">لا توجد أيام مقفلة بعد</td></tr>') + "</tbody></table></div>" +
         '<div class="grid g2">' + aggTable("الإجمالي الشهري", months, monthName) + aggTable("الإجمالي السنوي", years, function (y) { return "سنة " + y; }) + "</div>";
@@ -2215,7 +2243,7 @@ function showCloseDetail(day) {
         '<p class="small muted">أُقفل: ' + esc(fmtDateTime(c.closedAt)) + " بواسطة " + esc(c.closedBy || "") + (c.auto ? " (تلقائي)" : "") + (c.status === "reopened" ? ' — <span class="warn-c">معاد فتحه: ' + esc(c.reopenReason || "") + "</span>" : "") + "</p>" +
         snapshotTable(c.snapshot) +
         (c.history && c.history.length ? "<details style=\"margin-top:12px\"><summary>نتائج إقفال سابقة (" + c.history.length + ")</summary>" + c.history.map(function (h) {
-            return '<div class="card" style="margin-top:8px"><div class="small muted">أُقفل ' + esc(fmtDateTime(h.closedAt)) + (h.reopenReason ? " — أعيد فتحه: " + esc(h.reopenReason) : "") + (h.note ? " — " + esc(h.note) : "") + "</div>" + money(E.realized(h.snapshot), E.parse(h.snapshot.displayRate)) + " — " + h.snapshot.count + " عملية</div>";
+            return '<div class="card" style="margin-top:8px"><div class="small muted">أُقفل ' + esc(fmtDateTime(h.closedAt)) + (h.reopenReason ? " — أعيد فتحه: " + esc(h.reopenReason) : "") + (h.note ? " — " + esc(h.note) : "") + "</div>" + snapMoney(h.snapshot, "net") + " — " + h.snapshot.count + " عملية</div>";
         }).join("") + "</details>" : "") +
         "<h4 style=\"margin-top:14px\">عمليات اليوم (" + ops.length + ")</h4>" +
         '<div class="table-wrap"><table><thead><tr><th>رقم</th><th>الوقت</th><th>استلام</th><th>تسليم</th><th>السعر</th><th>الربح $</th></tr></thead><tbody>' +
@@ -2242,7 +2270,7 @@ function renderWithdraw(main) {
     const firstCur = ui.wdCur || S.display;
     main.innerHTML = pageHead("سحب الأرباح", "السحب يخفض رصيد الصندوق ولا يُعد خسارة تشغيلية ولا يغيّر أرباح الأيام السابقة.") +
         '<div class="grid g3" style="margin-bottom:16px">' +
-        '<div class="kpi profit"><div class="label">صافي الأرباح المحققة</div><div class="value">' + money(realized) + '</div><div class="sub">فروقات الجرد: ' + fmtUSD(all.inventory) + " · تسويات التكلفة (خارج الربح): " + fmtUSD(E.adjustments(all)) + "</div></div>" +
+        '<div class="kpi profit"><div class="label">صافي الأرباح المحققة</div><div class="value">' + moneyBoth(realized, all.sypEquivalent) + '</div><div class="sub">فروقات الجرد: ' + fmtUSD(all.inventory) + " · تسويات التكلفة (خارج الربح): " + fmtUSD(E.adjustments(all)) + "</div></div>" +
         '<div class="kpi info"><div class="label">إجمالي المسحوب</div><div class="value">' + money(all.withdrawals, undefined, { noColor: true }) + "</div></div>" +
         '<div class="kpi ' + (available.lt(0) ? "loss" : "profit") + '"><div class="label">الأرباح المتبقية القابلة للسحب</div><div class="value">' + money(available) + "</div></div></div>" +
         '<div class="alert info">الرصيد النقدي في الصندوق ليس كله أرباحاً: يتضمن رأس المال. اسحب في حدود الأرباح المتبقية.</div>' +
@@ -2329,7 +2357,7 @@ function renderCount(main) {
         '<label class="field" style="margin-top:10px"><span>سبب التسوية / ملاحظات</span><input id="countReason" maxlength="300"></label>' +
         '<p class="error-text" id="countErr"></p>' +
         '<div class="row"><button class="btn primary big" data-act="count-approve"' + (can("countSave") ? "" : " disabled") + '>اعتماد الجرد</button><button class="btn" data-act="count-clear">مسح الإدخال</button></div></div>' +
-        '<div class="card"><h3>نتيجة اليوم بعد الجرد</h3><div class="kv"><div>صافي الأرباح المحققة</div><div>' + money(E.realized(a)) + "</div><div>فروقات الجرد المعتمدة</div><div>" + money(a.inventory) + "</div><div><b>النتيجة الإجمالية بعد تسوية الجرد</b></div><div><b>" + money(E.realized(a).plus(a.inventory)) + "</b></div></div>" +
+        '<div class="card"><h3>نتيجة اليوم بعد الجرد</h3><div class="kv"><div>صافي الأرباح المحققة</div><div>' + moneyBoth(E.realized(a), a.sypEquivalent) + "</div><div>فروقات الجرد المعتمدة</div><div>" + money(a.inventory) + "</div><div><b>النتيجة الإجمالية بعد تسوية الجرد</b></div><div><b>" + moneyBoth(E.realized(a).plus(a.inventory), a.sypEquivalent.plus(a.inventory.times(dispRate() || E.ZERO))) + "</b></div></div>" +
         '<p class="muted small">فروقات الجرد منفصلة عن مؤشر أرباح الصرافة.</p></div>' +
         '<div class="card"><h3>سجل الجرد</h3><div class="table-wrap"><table><thead><tr><th>رقم الجرد</th><th>التاريخ</th><th>الوقت</th><th>العملات</th><th>المسجل ← الفعلي (الفرق)</th><th>الحالة</th><th>تمت التسوية؟</th><th>السبب</th><th></th></tr></thead><tbody>' +
         (list.length ? list.map(function (k) {
@@ -2369,7 +2397,7 @@ function renderCount(main) {
             else { missingRef = true; uEl.textContent = "—"; }
         });
         $("#countSum").innerHTML = '<div class="kv"><div>العملات المتطابقة</div><div>' + (groups.match.join("، ") || "—") + "</div><div>عملات فيها نقص</div><div class=\"neg\">" + (groups.short.join("، ") || "—") +
-            "</div><div>عملات فيها زيادة</div><div class=\"info-c\">" + (groups.over.join("، ") || "—") + "</div><div>إجمالي فروقات الجرد</div><div>" + money(totalUsd) + (missingRef ? ' <span class="warn-c small">(بعض العملات بلا سعر مرجعي)</span>' : "") + "</div></div>";
+            "</div><div>عملات فيها زيادة</div><div class=\"info-c\">" + (groups.over.join("، ") || "—") + "</div><div>إجمالي فروقات الجرد</div><div>" + money(totalUsd, marketRate()) + (missingRef ? ' <span class="warn-c small">(بعض العملات بلا سعر مرجعي)</span>' : "") + "</div></div>";
     }
     $$("[data-actual]", main).forEach(function (el) { el.addEventListener("input", function () { dr[el.dataset.actual] = el.value; update(); }); });
     update();
@@ -2643,19 +2671,19 @@ const REPORTS = {
 function cN(x, dp, color) { const d = E.dec(x); return { t: fmt(d, dp), n: numOut(d, dp), c: color ? cls(d) : "" }; }
 function reportOps(list, title) {
     const rows = [];
-    let p = E.ZERO, l = E.ZERO, disp = E.ZERO;
+    let p = E.ZERO, l = E.ZERO, pS = E.ZERO, lS = E.ZERO, disp = E.ZERO;
     list.forEach(function (r) {
         const x = ST.results[r.id];
-        const pr = x ? x.profit : E.ZERO;
-        if (pr.gt(0)) p = p.plus(pr); else l = l.plus(pr.neg());
-        if (x && x.sypRate) disp = disp.plus(pr.times(x.sypRate));
+        const pr = x ? x.profit : E.ZERO, prS = (x && x.profitDisplay) || E.ZERO;
+        if (pr.gt(0)) { p = p.plus(pr); pS = pS.plus(prS); } else { l = l.plus(pr.neg()); lS = lS.minus(prS); }
+        disp = disp.plus(prS);
         rows.push([r.no, fmtDay(r.day), fmtTime(r.at), r.inCur, r.outCur, cN(r.inAmt, E.decimalsOf(S, r.inCur)), cN(r.outAmt, E.decimalsOf(S, r.outCur)), cN(r.rate, 6),
             x ? fmtCostRate(x.manualUnitCost || x.unitCostOut, r.outCur) : "", cN(pr, 2, true), x && x.sypRate ? cN(pr.times(x.sypRate), E.decimalsOf(S, S.display), true) : "", r.note || ""]);
     });
     return {
         title: title, head: ["رقم", "التاريخ", "الوقت", "المستلمة", "المسلّمة", "المبلغ المستلم", "المبلغ المسلّم", "سعر الصرف", "سعر التكلفة", "الربح/الخسارة $", "بالليرة", "ملاحظات"],
         rows: rows, totals: ["الإجمالي (" + rows.length + ")", "", "", "", "", "", "", "", "", cN(p.minus(l), 2, true), cN(disp, E.decimalsOf(S, S.display), true), ""],
-        summary: [["الأرباح", moneyText(p)], ["الخسائر", moneyText(l)], ["الصافي", moneyText(p.minus(l))]]
+        summary: [["الأرباح", moneyBothText(p, pS)], ["الخسائر", moneyBothText(l, lS)], ["الصافي", moneyBothText(p.minus(l), disp)]]
     };
 }
 function reportDayClose(day) {
@@ -2663,7 +2691,7 @@ function reportDayClose(day) {
     const rep = reportOps(byType("exchange").filter(function (r) { return r.day === day; }).sort(E.sortLedger), "تقرير إقفال يوم " + fmtDay(day));
     if (c) {
         const s = c.snapshot, rate = E.parse(s.displayRate);
-        rep.summary = [["عدد العمليات", String(s.count)], ["إجمالي الأرباح", moneyText(s.profit, rate)], ["إجمالي الخسائر", moneyText(s.loss, rate)], ["الرسوم والمبالغ الإضافية", moneyText(s.income || "0", rate)], ["صافي الأرباح المحققة", moneyText(E.realized(s), rate)], ["تسويات التكلفة (خارج الربح)", moneyText(E.adjustments(s), rate)],
+        rep.summary = [["عدد العمليات", String(s.count)], ["إجمالي الأرباح", snapMoneyText(s, "profit")], ["إجمالي الخسائر", snapMoneyText(s, "loss")], ["الرسوم والمبالغ الإضافية", snapMoneyText(s, "income")], ["صافي الأرباح المحققة", snapMoneyText(s, "net")], ["تسويات التكلفة (خارج الربح)", moneyText(E.adjustments(s), rate)],
             ["فروقات الجرد", moneyText(s.inventory, rate)], ["سعر الدولار وقت الإقفال", rate ? fmtTrim(rate, 4) : "—"], ["الحالة", c.status === "closed" ? "مقفل" : "معاد فتحه"]]
             .concat(Object.keys(s.balances).filter(function (k) { return E.curInfo(S, k); }).map(function (k) { return ["رصيد " + curName(k), fmt(s.balances[k].qty, E.decimalsOf(S, k)) + " " + sym(k)]; }));
     }
@@ -2727,7 +2755,7 @@ function buildReportInner(type, from, to) {
         const rows = closedRows({ from: from, to: to }).map(function (c) {
             const s = c.snapshot, rate = E.parse(s.displayRate);
             cnt += Number(s.count); p = p.plus(s.profit); l = l.plus(s.loss); n = n.plus(E.realized(s));
-            const nd = rate ? E.realized(s).times(rate) : E.ZERO; dd = dd.plus(nd);
+            const nd = snapSyp(s, "net") || E.ZERO; dd = dd.plus(nd);
             return [fmtDay(c.day), Number(s.count), cN(s.profit, 2), cN(s.loss, 2), cN(E.realized(s), 2, true), cN(nd, dp, true), rate ? cN(rate, 4) : "", c.status === "closed" ? "مقفل" : "معاد فتحه"];
         });
         return { title: title, head: ["التاريخ", "العمليات", "الأرباح $", "الخسائر $", "الصافي $", "الصافي " + sym(S.display), "سعر الإقفال", "الحالة"], rows: rows, totals: ["الإجمالي", cnt, cN(p, 2), cN(l, 2), cN(n, 2, true), cN(dd, dp, true), "", ""] };

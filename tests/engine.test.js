@@ -221,6 +221,41 @@ check("تقريب الليرة لعدد صحيح", E.roundAmount(S, "SYP", "1395
     check("جرد فيه زيادة يضيفها بمتوسط التكلفة", st3.curs.SYP.qty.eq(1050000) && near(st3.days["2026-11-01"].inventory, new D(50000).div(111)));
 }
 
+/* --- مقابل الربح بالليرة = تكلفة الليرة لا منتصف السعر (بلاغ 28/12/2026: ظهر 475 بدل 489) --- */
+{
+    const op = opening({ SYP: { qty: "100000", unitCost: new D(1).div("142.89").toFixed() } });
+    const withRates = function (buy, sell) { return settings({ rates: { "USD/SYP": { buy: buy, sell: sell }, "USD/TRY": { buy: "38", sell: "39" } } }); };
+    const lira = function (st, r) { return st.results[r.id].profitDisplay; };
+    const b = ex("USD", "SYP", 100, 13800);
+    ["138", "145"].forEach(function (buy) {
+        const st = E.replay([op, b], withRates(buy, String(Number(buy) + 2)));
+        check("100$ بـ13800 وتكلفة 142.89 = ربح 489 ل.س مهما كان سعر الجهاز (" + buy + ")", near(lira(st, b), 489), lira(st, b).toFixed(4));
+    });
+    /* صفوف ملف المستخدم */
+    const rows = [[50, 6750, "394.5"], [60, 8150, "423.4"], [20, 2700, "157.8"], [100, 13600, "689"], [50, 6900, "244.5"], [20, 2700, "157.8"], [100, 14000, "289"], [45, 6200, "230.05"], [100, 13800, "489"]];
+    const s = withRates("138", "139.889"), ops = rows.map(function (x) { return ex("USD", "SYP", x[0], x[1]); });
+    const st = E.replay([op].concat(ops), s), day = st.days["2026-11-01"];
+    check("كل صف في ملف الإكسل يطابق", ops.every(function (o, i) { return near(lira(st, o), rows[i][2]); }));
+    check("مجموع اليوم بالليرة = مجموع الصفوف", near(day.sypEquivalent, "3075.05") && near(day.profitSyp, "3075.05") && day.lossSyp.isZero(), day.sypEquivalent.toFixed(4));
+    check("سعر العرض = متوسط تكلفة الليرة", near(E.displayRate(st, s), "142.89"));
+    const snap = E.closeSnapshot(st, "2026-11-01", s);
+    check("الإقفال يحفظ صافي الليرة نفسه", near(snap.netDisplay, "3075.05") && snap.displayRate === "142.89", snap.netDisplay + " " + snap.displayRate);
+    /* تكلفة يدوية، وبيع دولار، وصرافة بلا ليرة، وخسارة، ورسم بالليرة */
+    const man = ex("USD", "SYP", 100, 13800, { costMethod: "manual", manualUnitCost: new D(1).div(140).toFixed() });
+    const other = ex("USD", "TRY", 100, 3800), bad = ex("USD", "SYP", 100, 14500);
+    const sell = ex("SYP", "USD", 14100, 100, { refRates: { SYP: "139", TRY: "38.5" } });
+    const fee = { id: "fee", type: "cash", kind: "add", cur: "SYP", amount: "1000", unitCost: new D(1).div(130).toFixed(), extraAmt: "500", extraCur: "SYP", extraClass: "income", day: "2026-11-01", at: "2026-11-01T23:00:00Z" };
+    const op2 = opening({ SYP: { qty: "100000", unitCost: new D(1).div("142.89").toFixed() }, USD: { qty: "1000" }, TRY: { qty: "5000", unitCost: "0.025" } });
+    const s2 = E.replay([op2, man, other, bad, sell, fee], s), d2 = s2.days["2026-11-01"];
+    check("تكلفة يدوية 140: الربح 200 ل.س", near(lira(s2, man), 200));
+    check("بيع 100$ بـ14100 ومرجع 139: الربح 200 ل.س", near(lira(s2, sell), 200));
+    check("دولار/تركي: يُحوَّل بمتوسط تكلفة الليرة", near(lira(s2, other), s2.results[other.id].profit.times("142.89")));
+    check("الخسارة بالليرة: 14289 − 14500 = −211", near(lira(s2, bad), -211) && near(d2.lossSyp, 211));
+    check("رسم 500 ل.س يبقى 500", near(d2.incomeSyp, 500));
+    check("صافي الليرة = الأرباح − الخسائر + الرسوم", near(d2.sypEquivalent, d2.profitSyp.minus(d2.lossSyp).plus(d2.incomeSyp)));
+    check("الصندوق متوازن بعد التغيير", E.identity(s2).ok);
+}
+
 /* --- الإقفال --- */
 {
     const a = ex("SYP", "USD", 11200, 100, { day: "2026-11-02", at: "2026-11-02T10:00:00Z" });
