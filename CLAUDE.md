@@ -78,6 +78,7 @@ Arabic (RTL) single-page web app for a currency-exchange shop. Plain HTML/CSS/JS
 - Restore resets `lastPull`. `fbResume()` (online / visible / 30s) restarts sync after errors. SDK files are fetched before `import()` because browsers remember a failed import.
 - `stamp()` never goes backwards; `prepareNew()` rejects new ledger records on a closed day and renumbers duplicates; rates are saved per edited pair (`changedRates`); `recordProblem()` checks every imported/remote record.
 - CSP is in `index.html`: editing the inline theme script requires updating its sha256 (checked by `tests/hardening.mjs`).
+- Each release: bump `APP_VERSION`, every `?v=` in `index.html` (else GitHub Pages' 10-minute cache mixes a new page with an old script) and `CACHE` in `sw.js`.
 - Local roles are a UI convenience only; the real protection is `firestore.rules`.
 
 ## Conventions

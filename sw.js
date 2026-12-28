@@ -21,6 +21,7 @@ self.addEventListener("fetch", function (e) {
         if (res && res.ok) { const copy = res.clone(); caches.open(CACHE).then(function (c) { c.put(e.request, copy); }); }
         return res;
     }).catch(function () {
-        return caches.match(e.request, { ignoreSearch: true }).then(function (r) { return r || caches.match("index.html"); });
+        return caches.match(e.request).then(function (r) { return r || caches.match(e.request, { ignoreSearch: true }); })
+            .then(function (r) { return r || caches.match("index.html"); });
     }));
 });

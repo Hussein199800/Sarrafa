@@ -34,6 +34,9 @@ const tests = {
         const html = fs.readFileSync(path.join(ROOT, "index.html"), "utf8");
         const h = crypto.createHash("sha256").update(/<script>([\s\S]*?)<\/script>/.exec(html)[1]).digest("base64");
         check("سياسة الأمان: بصمة سكربت المظهر مطابقة", html.indexOf("'sha256-" + h + "'") > 0, h);
+        const ver = /APP_VERSION = "([^"]+)"/.exec(fs.readFileSync(path.join(ROOT, "script.js"), "utf8"))[1];
+        const refs = (html.match(/(?:src|href)="[^"]+\.(?:js|css)[^"]*"/g) || []);
+        check("كل ملف في index.html مربوط برقم الإصدار الحالي", refs.length > 5 && refs.every(function (x) { return x.endsWith("?v=" + ver + '"'); }), refs.join(" "));
         const p = await open();
         const r = await p.evaluate(async function () {
             const d = document.createElement("div"); d.innerHTML = '<img src="x:" onerror="window.__xss=1">'; document.body.appendChild(d);
