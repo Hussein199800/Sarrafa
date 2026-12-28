@@ -12,7 +12,7 @@
 
 const E = window.SXEngine;
 const D = E.Decimal;
-const APP_VERSION = "1.3.0";
+const APP_VERSION = "1.3.1";
 const DB_NAME = "smart_exchange";
 const DB_VERSION = 1;
 const BACKUP_FORMAT = "smart-exchange-backup";
@@ -466,7 +466,8 @@ function modal(html, opts) {
         if (opts.onOpen) opts.onOpen(box);
         const f = box.querySelector("[autofocus], input, select, textarea, button.primary");
         /* لا نسحب التركيز من حقل بدأ المستخدم الكتابة فيه */
-        if (f) setTimeout(function () { if (!box.contains(document.activeElement)) f.focus(); }, 30);
+        /* أزرار النافذة ثابتة أسفلها وظاهرة دائماً: التركيز عليها لا يمرر النافذة بعيداً عن أولها */
+        if (f) setTimeout(function () { if (!box.contains(document.activeElement)) f.focus({ preventScroll: !!f.closest(".modal > .actions:last-child") }); }, 30);
     });
 }
 function confirmBox(title, body, okText, danger) {

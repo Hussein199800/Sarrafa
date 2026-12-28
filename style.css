@@ -766,6 +766,80 @@ summary::-webkit-details-marker { display: none; }
     .lcard:hover .l-go .ti { transform: translateX(-3px); }
 }
 
+/* ================= لمسات Apple (28/12/2026) =================
+   منقولة من طبقة Work_1 (16/11/2026) بلا ألوانها: نغمات الأقسام والعملات هنا كما هي.
+   زجاج للأشرطة العائمة، عنوان بخط شعري، ضغطة محسوسة، قوائم مجمّعة، ودخول سينمائي.
+   صفحة الصرافة لا يزيد ارتفاعها: السرعة فيها أهم من الشكل. */
+
+:root {
+    --glass: color-mix(in srgb, var(--surface) 72%, transparent);
+    --glass-bar: color-mix(in srgb, var(--bg) 70%, transparent);
+    --glass-ink: rgba(30, 27, 38, 0.84);
+    --glass-blur: saturate(1.8) blur(20px);
+    --sh-lift: 0 18px 36px -24px rgba(27, 24, 32, 0.40);
+    --seg-on: var(--field);
+}
+[data-theme="dark"] { --sh-lift: 0 20px 40px -24px rgba(0, 0, 0, 0.9); --seg-on: var(--surface-3); }
+
+/* الزجاج: المحتوى يمر خلف الشريطين بلونه */
+.topbar { background: var(--glass-bar); -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur); }
+.tabbar { background: var(--glass); -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur); }
+.toast { background: var(--glass-ink); -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur); }
+.modal-back { -webkit-backdrop-filter: saturate(1.4) blur(10px); backdrop-filter: saturate(1.4) blur(10px); }
+
+/* أزرار النافذة الطويلة تبقى ظاهرة أسفلها أثناء التمرير */
+.modal { --pad: 26px; scroll-padding-bottom: 90px; }
+.modal > .actions:last-child {
+    position: sticky; bottom: calc(var(--pad) * -1); z-index: 2; margin: 18px calc(var(--pad) * -1) calc(var(--pad) * -1); padding: 14px var(--pad);
+    background: var(--glass); -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur); border-top: 1px solid var(--line);
+}
+
+/* عنوان كبير هادئ، تحته خط شعري يبدأ بنغمة القسم */
+body:not(.s-exchange) .page-title { position: relative; padding-bottom: 16px; border-bottom: 1px solid var(--line); }
+body:not(.s-exchange) .page-title::after { content: ""; position: absolute; bottom: -1px; inset-inline-start: 0; width: 72px; height: 2px; border-radius: 2px; background: var(--accent); }
+body:not(.s-exchange) .page-title h2 { font-size: clamp(24px, 1.2vw + 17px, 34px); line-height: 1.4; }
+
+/* قائمة مجمّعة: فاصل شعري يبدأ بعد الأيقونة */
+.lcard { position: relative; }
+.lcard + .lcard::before { content: ""; position: absolute; top: 0; inset-inline: 74px 12px; height: 1px; background: var(--line); }
+
+/* المقطع المختار: قرص مرتفع */
+.seg button.on { background: var(--seg-on); color: var(--accent-text); box-shadow: 0 1px 2px rgba(27, 24, 32, 0.10), 0 4px 10px -6px rgba(27, 24, 32, 0.30); }
+
+@media (hover: hover) { .quick:hover { transform: translateY(-3px); box-shadow: var(--sh-lift); } }
+.quick { transition: border-color 0.4s, transform 0.5s var(--ease), box-shadow 0.5s var(--ease); }
+.top-btn { transition: color 0.3s, border-color 0.3s, transform 0.45s var(--ease); }
+
+/* شاشة الدخول: حبر داكن وضوءان خافتان يتحركان ببطء */
+#loginScreen { position: relative; isolation: isolate; overflow: hidden; background: linear-gradient(165deg, #24212c 0%, #17151c 55%, #0e0d11 100%); }
+#loginScreen::before, #loginScreen::after { content: ""; position: absolute; z-index: -1; width: 60vmax; height: 60vmax; border-radius: 50%; pointer-events: none; }
+#loginScreen::before { top: -25vmax; right: -15vmax; background: radial-gradient(circle, rgba(125, 113, 190, 0.38), transparent 65%); }
+#loginScreen::after { bottom: -30vmax; left: -20vmax; background: radial-gradient(circle, rgba(196, 122, 88, 0.26), transparent 65%); }
+#loginScreen .login-shell { border-color: var(--ink-line); box-shadow: 0 40px 90px -30px rgba(0, 0, 0, 0.7); }
+
+/* لمعة تعبر لوحة ربح اليوم ببطء (تحت الأرقام) */
+.hero::before { content: ""; position: absolute; inset: -40% auto -40% 0; width: 34%; opacity: 0; pointer-events: none; background: linear-gradient(100deg, transparent, rgba(255, 255, 255, 0.07), transparent); }
+.hero > * { position: relative; }
+
+@keyframes drift-a { to { transform: translate3d(-6vmax, 5vmax, 0) scale(1.1); } }
+@keyframes drift-b { to { transform: translate3d(7vmax, -4vmax, 0) scale(0.92); } }
+@keyframes sheen { 0%, 70% { transform: translateX(-120%) skewX(-18deg); opacity: 0; } 76% { opacity: 1; } 100% { transform: translateX(420%) skewX(-18deg); opacity: 0; } }
+@keyframes card-in { from { opacity: 0.2; translate: 0 20px; } to { opacity: 1; translate: none; } }
+@media screen and (prefers-reduced-motion: no-preference) {
+    .btn:active, .quick:active, .top-btn:active, .icon-btn:active, .swap-btn:active { transform: scale(0.96); }
+    #loginScreen::before { animation: drift-a 26s ease-in-out infinite alternate; }
+    #loginScreen::after { animation: drift-b 32s ease-in-out infinite alternate; }
+    .hero::before { animation: sheen 12s ease-in-out infinite; }
+    /* البطاقات تظهر مع التمرير، وتكتمل بعد 140px من دخولها فلا يبقى رقم باهتاً */
+    @supports (animation-timeline: view()) {
+        body:not(.s-exchange) #main > .card:nth-child(n + 4) { animation: card-in linear both; animation-timeline: view(); animation-range: entry 0% entry 140px; }
+    }
+}
+
+/* من يطلب تقليل الشفافية، أو متصفح بلا زجاج: أسطح معتمة */
+@media (prefers-reduced-transparency: reduce) { :root { --glass: var(--surface); --glass-bar: var(--bg); --glass-ink: var(--ink-2); --glass-blur: none; } }
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) { :root { --glass: var(--surface); --glass-bar: var(--bg); --glass-ink: var(--ink-2); } }
+
 /* ================= الاستجابة: 1280 / 1024 / 640 ================= */
 
 @media screen and (max-width: 1280px) {
@@ -836,7 +910,7 @@ summary::-webkit-details-marker { display: none; }
     table[data-cards="1"] tr.total { background: var(--surface-3) !important; border-color: var(--line-strong); }
     table[data-cards="1"] tr:hover td { background: none; }
     .page-title h2 { font-size: var(--fs-xl); }
-    .modal { padding: 20px 16px; }
+    .modal { --pad: 16px; padding: 20px 16px 16px; }
     .toasts { top: 10px; }
     .quicks { gap: 10px; }
     .quick { padding: 12px; gap: 10px; }
