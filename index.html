@@ -3,6 +3,8 @@
 
 <head>
     <meta charset="UTF-8">
+    <!-- سياسة أمان المحتوى: لا تعمل إلا سكربتات النظام وFirebase. عند تعديل سكربت المظهر أدناه تُحدَّث بصمته (يفحصها tests/hardening.mjs) -->
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-XL1YiA6aQjXZZHHXw5A0wG3QwUNqwOoJ1wmdSVx+lRQ=' https://www.gstatic.com https://apis.google.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://*.googleusercontent.com https://www.google.com https://www.gstatic.com; connect-src 'self' https://www.gstatic.com https://apis.google.com https://*.googleapis.com https://*.firebaseapp.com https://*.web.app; frame-src https://*.firebaseapp.com https://*.web.app https://accounts.google.com https://apis.google.com; object-src 'none'; base-uri 'self'; form-action 'self'">
 
     <!-- الوضع النهاري/الليلي قبل رسم الصفحة (بلا وميض): اختيار المستخدم، وإلا إعداد الجهاز -->
     <script>
@@ -21,12 +23,12 @@
     <meta name="description" content="نظام لإدارة عمليات الصرافة والأرباح وأرصدة الصندوق">
 
     <!-- الخط والأيقونات محلية: تعمل دون إنترنت من أول فتح -->
-    <link rel="stylesheet" href="vendor/fonts/fonts.css">
+    <link rel="stylesheet" href="vendor/fonts/fonts.css?v=1.3.0">
     <meta name="theme-color" content="#17151c">
     <link rel="manifest" href="manifest.webmanifest">
     <link rel="icon" type="image/svg+xml" href="icon.svg">
 
-    <link rel="stylesheet" href="style.css">
+    <link rel="stylesheet" href="style.css?v=1.3.0">
 </head>
 
 <body>
@@ -118,12 +120,12 @@
     <!-- منطقة الطباعة -->
     <div id="printArea" class="print-area"></div>
 
-    <script src="vendor/decimal.js"></script>
-    <script src="engine.js"></script>
-    <script src="auth.js"></script>
-    <script src="xlsx-lite.js"></script>
-    <script src="art.js"></script>
-    <script src="script.js"></script>
+    <script src="vendor/decimal.js?v=1.3.0"></script>
+    <script src="engine.js?v=1.3.0"></script>
+    <script src="auth.js?v=1.3.0"></script>
+    <script src="xlsx-lite.js?v=1.3.0"></script>
+    <script src="art.js?v=1.3.0"></script>
+    <script src="script.js?v=1.3.0"></script>
 </body>
 
 </html>

@@ -57,7 +57,7 @@ Arabic (RTL) single-page web app for a currency-exchange shop. Plain HTML/CSS/JS
 - B07/B08: `fbOnUser` restarts listening on every enable; `fbPushNow()` returns `{ok, error}`; «مزامنة الآن» shows success only when nothing is left pending.
 - B09: `renderSoft` keeps unsaved inputs (`snapshotFields` / `restoreFields`).
 - U01 meta row on two lines ≤640; U02 modal focus trap + `inert` background + focus return + `aria-labelledby`; U03 `#syncBadge` is a button with icon + short text + aria-label, tap → `showSyncInfo()`.
-- NOT done yet (needs the dedicated Firebase project + Emulator): B01 conditional cloud writes (revision/transaction) and B02 cross-device overdraft policy. Until then multi-phone use can still produce a negative balance (it is flagged on the dashboard) and a stale offline push can overwrite a newer cloud copy.
+- B01 (conditional cloud writes) was done in 1.3.0. Still open: B02 cross-device overdraft policy; two phones selling at the same moment can still produce a negative balance (flagged on the dashboard).
 
 ## Accounting audit (user request 2026-12-23, v1.2.0)
 - `E.parse`: 35,5 = 35.5; 1,234 = 1234; 1.234,56 = 1234.56; anything ambiguous ⇒ null (never guess).
@@ -72,8 +72,17 @@ Arabic (RTL) single-page web app for a currency-exchange shop. Plain HTML/CSS/JS
 - Regression test with two devices on different rates: `node tests/profit-lira.mjs`.
 - Close snapshots store `netDisplay/profitDisplay/lossDisplay/incomeDisplay`; older snapshots without them keep their own `displayRate`.
 
+## Full review (user request 2026-12-28, v1.3.0)
+- Push = Firestore transaction (`pushChunk`): writes only new/newer records, returns `{newer, denied}`; newer cloud copies are applied locally, denied ids stay dirty without blocking the rest (`fb.denied`).
+- `syncMeta.joining` (enable / restore) ⇒ `fbJoin` looks at the cloud `opening` before any upload: a different cashbox stops sync without mixing; no local cashbox ⇒ `syncMeta.adopt` (cloud wins, initial local settings are not uploaded).
+- Restore resets `lastPull`. `fbResume()` (online / visible / 30s) restarts sync after errors. SDK files are fetched before `import()` because browsers remember a failed import.
+- `stamp()` never goes backwards; `prepareNew()` rejects new ledger records on a closed day and renumbers duplicates; rates are saved per edited pair (`changedRates`); `recordProblem()` checks every imported/remote record.
+- CSP is in `index.html`: editing the inline theme script requires updating its sha256 (checked by `tests/hardening.mjs`).
+- Each release: bump `APP_VERSION`, every `?v=` in `index.html` (else GitHub Pages' 10-minute cache mixes a new page with an old script) and `CACHE` in `sw.js`.
+- Local roles are a UI convenience only; the real protection is `firestore.rules`.
+
 ## Conventions
 - The user writes in Arabic; answer in Arabic.
 - Ask the user ONLY with the clickable question bar (AskUserQuestion), **in Arabic**, options with the recommended one first — never a numbered text list of questions.
 - Develop on the session branch, the user merges.
-- Verify: `node --check script.js`, `node tests/engine.test.js`, `node tests/smoke.mjs`.
+- Verify: `node --check script.js`, `node tests/engine.test.js`, `node tests/smoke.mjs`, `node tests/hardening.mjs`, `node tests/profit-lira.mjs`; for sync or rules changes also `EMU_DIR=… node tests/sync-emulator.mjs` (official Firestore emulator, setup in the file header).

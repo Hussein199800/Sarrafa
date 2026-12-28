@@ -12,7 +12,7 @@
 
 const E = window.SXEngine;
 const D = E.Decimal;
-const APP_VERSION = "1.2.1";
+const APP_VERSION = "1.3.0";
 const DB_NAME = "smart_exchange";
 const DB_VERSION = 1;
 const BACKUP_FORMAT = "smart-exchange-backup";
@@ -98,7 +98,8 @@ function moneyText(usd, rate) {
     return (r ? fmt(d.times(r), E.decimalsOf(S, S.display)) + " " + sym(S.display) + " / " : "") + fmt(d, 2) + " " + sym(S.base);
 }
 function numOut(x, dp) { return Number(clean(x).toFixed(dp === undefined ? 2 : dp)); }
-function fmtDay(day) { if (!day) return ""; const p = day.split("-"); return p[2] + "/" + p[1] + "/" + p[0]; }
+const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
+function fmtDay(day) { if (!day) return ""; if (!DAY_RE.test(day)) return esc(day); const p = day.split("-"); return p[2] + "/" + p[1] + "/" + p[0]; }
 function fmtTime(iso) { return iso ? E.clockOf(Date.parse(iso), S.timeZone).time : ""; }
 function fmtDateTime(iso) {
     if (!iso) return "";
@@ -200,39 +201,46 @@ const DB = {
             req.onsuccess = function () {
                 DB.db = req.result;
                 DB.db.onversionchange = function () { DB.db.close(); location.reload(); };
+                /* بعض المتصفحات (iOS خصوصاً) تغلق الاتصال في الخلفية: يُعاد فتحه عند أول استعمال */
+                DB.db.onclose = function () { DB.db = null; };
                 resolve(DB.db);
             };
             req.onerror = function () { reject(req.error); };
             req.onblocked = function () { reject(new Error("قاعدة البيانات مقفلة من تبويب آخر")); };
         });
     },
-    all: function (store) {
+    /* معاملة واحدة؛ إن وُجد الاتصال مغلقاً يُفتح من جديد مرة واحدة قبل أن يبدأ أي عمل */
+    tx: async function (stores, mode) {
+        if (!DB.db) await DB.open();
+        try { return DB.db.transaction(stores, mode); }
+        catch (e) {
+            if (!e || e.name !== "InvalidStateError") throw e;
+            await DB.open();
+            return DB.db.transaction(stores, mode);
+        }
+    },
+    read: async function (store, ask) {
+        const tx = await DB.tx(store, "readonly");
         return new Promise(function (resolve, reject) {
-            const tx = DB.db.transaction(store, "readonly");
-            const req = tx.objectStore(store).getAll();
-            req.onsuccess = function () { resolve(req.result || []); };
+            const req = ask(tx.objectStore(store));
+            req.onsuccess = function () { resolve(req.result); };
             req.onerror = function () { reject(req.error); };
+            tx.onabort = function () { reject(tx.error || new Error("أُلغيت القراءة")); };
         });
     },
-    get: function (store, key) {
-        return new Promise(function (resolve, reject) {
-            const tx = DB.db.transaction(store, "readonly");
-            const req = tx.objectStore(store).get(key);
-            req.onsuccess = function () { resolve(req.result || null); };
-            req.onerror = function () { reject(req.error); };
-        });
-    },
+    all: async function (store) { return (await DB.read(store, function (o) { return o.getAll(); })) || []; },
+    get: async function (store, key) { return (await DB.read(store, function (o) { return o.get(key); })) || null; },
     /* كتابة ذرية: كل السجلات (والميتا) في معاملة واحدة؛ clear = استبدال كامل (الاستعادة) */
-    write: function (records, metas, clear) {
+    write: async function (records, metas, clear) {
+        const tx = await DB.tx(["records", "meta"], "readwrite");
         return new Promise(function (resolve, reject) {
-            const tx = DB.db.transaction(["records", "meta"], "readwrite");
             const rs = tx.objectStore("records"), ms = tx.objectStore("meta");
-            if (clear) rs.clear();
-            (records || []).forEach(function (r) { rs.put(r); });
-            (metas || []).forEach(function (m) { ms.put(m); });
             tx.oncomplete = function () { resolve(); };
             tx.onerror = function () { reject(tx.error); };
             tx.onabort = function () { reject(tx.error || new Error("أُلغيت عملية الحفظ")); };
+            if (clear) rs.clear();
+            (records || []).forEach(function (r) { rs.put(r); });
+            (metas || []).forEach(function (m) { ms.put(m); });
         });
     }
 };
@@ -255,7 +263,8 @@ function deviceCode() {
     let c = lsGet("sx_device");
     if (!c || !/^[A-Z]{1,3}$/.test(c)) {
         const L = "ABCDEFGHJKLMNPQRSTUVWXYZ";
-        c = L[Math.floor(Math.random() * L.length)] + L[Math.floor(Math.random() * L.length)];
+        /* ثلاثة أحرف للأجهزة الجديدة: احتمال تطابق جهازين (وتكرار أرقام العمليات) ضئيل */
+        c = [0, 0, 0].map(function () { return L[Math.floor(Math.random() * L.length)]; }).join("");
         lsSet("sx_device", c);
     }
     return c;
@@ -311,14 +320,23 @@ function byType(type, includeDeleted) {
    ========================================================= */
 function withLock(fn) {
     if (navigator.locks && navigator.locks.request) return navigator.locks.request("smart-exchange-write", fn);
-    return fn();
+    /* متصفح بلا أقفال: طابور داخل التبويب حتى لا تتداخل عمليتا حفظ */
+    const run = lockQueue.then(fn);
+    lockQueue = run.catch(function () { /* الخطأ يصل إلى صاحبه عبر run */ });
+    return run;
 }
+let lockQueue = Promise.resolve();
 async function reloadRecords() {
     const list = await DB.all("records");
     records = new Map(list.map(function (r) { return [r.id, r]; }));
 }
+/* عدد صحيح (يقبل الأرقام العربية)؛ الفارغ وغير الصحيح NaN ليُرفض عند الحفظ بدل أن يصبح 0 بصمت */
+function wholeNumber(v) { const n = E.parse(v); return n && n.isInteger() ? n.toNumber() : NaN; }
 function stamp(r, isNew) {
-    const t = nowISO();
+    let t = nowISO();
+    /* الأحدث يفوز عند المزامنة: إن كانت ساعة جهاز آخر متقدمة لا يجوز أن يبدو هذا التعديل أقدم من النسخة التي عدّلها */
+    const old = records.get(r.id), was = old && old.updatedAt ? Date.parse(old.updatedAt) : NaN;
+    if (was >= Date.parse(t)) t = new Date(was + 1).toISOString();
     r.updatedAt = t;
     r.updatedBy = me ? me.username : "system";
     if (isNew || !r.createdAt) { r.createdAt = r.createdAt || t; r.createdBy = r.createdBy || (me ? me.username : "system"); r.device = r.device || deviceCode(); }
@@ -328,6 +346,14 @@ function negMessage(list) {
     const n = list[0];
     return "لا يمكن الحفظ: سيصبح رصيد " + curName(n.cur) + " سالباً (" + fmt(n.qty, E.decimalsOf(S, n.cur)) + ")" +
         (n.no ? " عند العملية " + n.no : "") + (list.length > 1 ? " وفي " + (list.length - 1) + " موضع آخر" : "") + ".";
+}
+/* سجل جديد للدفتر: لا يدخل يوماً أُقفل بعد فتح النموذج، ولا يأخذ رقماً حجزه تبويب آخر للتو */
+const DAY_LOCKED_TYPES = { exchange: 1, cash: 1, withdrawal: 1, count: 1 };
+const NO_PREFIX = { exchange: "", cash: "C", withdrawal: "W", count: "K", costadj: "T", profitcount: "P" };
+function prepareNew(r) {
+    if (DAY_LOCKED_TYPES[r.type] && isClosedIn(records, r.day)) throw new UserError("أُقفل هذا اليوم للتو من جهاز أو تبويب آخر. أعد المحاولة.");
+    if (!r.no || NO_PREFIX[r.type] === undefined) return;
+    for (const x of records.values()) if (x.type === r.type && x.no === r.no) { r.no = nextNo(NO_PREFIX[r.type], r.type); return; }
 }
 /* changes: سجلات كاملة، أو دالة (أحدث السجلات) ← سجلات تُحسب داخل القفل على أحدث نسخة
    (تمنع استبدال تعديل تبويب/جهاز آخر بنسخة نموذج قديمة).
@@ -342,7 +368,7 @@ function commit(changes, opts) {
         const prevState = ST;
         if (typeof changes === "function") changes = changes(records);
         const next = new Map(records);
-        changes.forEach(function (r) { stamp(r, !records.has(r.id)); next.set(r.id, r); });
+        changes.forEach(function (r) { if (!records.has(r.id)) prepareNew(r); stamp(r, !records.has(r.id)); next.set(r.id, r); });
         const nextSettings = effectiveSettings(next);
         const nextState = E.replay(Array.from(next.values()), nextSettings);
         if (opts.check) {
@@ -355,8 +381,8 @@ function commit(changes, opts) {
         }
         changes.forEach(function (r) { if (syncMeta.enabled) syncMeta.dirty[r.id] = true; });
         await DB.write(changes, syncMeta.enabled ? [syncMeta] : []);
-        records = next;
-        recompute();
+        /* الحالة الجديدة حُسبت للتو على السجلات نفسها */
+        records = next; S = nextSettings; ST = nextState;
         if (channel) channel.postMessage({ t: "changed" });
         fbSchedulePush();
         return nextState;
@@ -369,6 +395,7 @@ function audit(action, record, before, reason, impact) {
         before: before ? JSON.stringify(before) : "", after: JSON.stringify(record), reason: reason || "", at: nowISO()
     };
 }
+function failText(e) { return esc(failMsg(e)); } /* للرسائل التي تُعرض كـ HTML */
 function failMsg(e) {
     if (e && e.user) return e.message;
     console.error(e);
@@ -487,16 +514,19 @@ function showLogin() {
     /* لا ننقل المؤشر إن بدأ المستخدم الكتابة في النموذج */
     setTimeout(function () { if (!$("#loginForm").contains(document.activeElement)) $("#loginUser").focus(); }, 50);
 }
-let loginFails = 0, loginLockedUntil = 0;
+/* عدّاد المحاولات محفوظ على الجهاز: إعادة تحميل الصفحة لا تلغي الانتظار */
+function loginGuard() { let g = null; try { g = JSON.parse(lsGet("sx_login") || "null"); } catch (e) { /* */ } return { fails: Number(g && g.fails) || 0, until: Math.min(Number(g && g.until) || 0, Date.now() + 30000) }; }
 async function login(username, password) {
-    const wait = Math.ceil((loginLockedUntil - Date.now()) / 1000);
+    const guard = loginGuard();
+    const wait = Math.ceil((guard.until - Date.now()) / 1000);
     if (wait > 0) return "محاولات كثيرة خاطئة. انتظر " + wait + " ثانية ثم أعد المحاولة.";
     const u = users().find(function (x) { return x.username.toLowerCase() === username.trim().toLowerCase(); });
     if (!u || !(await SXAuth.verify(u.id, password, u.hash))) {
-        if (++loginFails >= 5) { loginFails = 0; loginLockedUntil = Date.now() + 30000; }
+        const locked = guard.fails + 1 >= 5;
+        lsSet("sx_login", JSON.stringify({ fails: locked ? 0 : guard.fails + 1, until: locked ? Date.now() + 30000 : 0 }));
         return "اسم المستخدم أو كلمة المرور غير صحيحة.";
     }
-    loginFails = 0;
+    lsSet("sx_login", null);
     me = u;
     /* جلسة لكل جهاز: الدخول بالحساب نفسه من أكثر من جوال مسموح في الوقت نفسه */
     saveSession();
@@ -509,6 +539,7 @@ function hasDefaultPassword(u) { return !!u && (u.mustChange || u.hash === SXAut
 function upgradeHash(u, fresh, tries) {
     setTimeout(async function () {
         if (!me || me.id !== u.id || me.hash !== u.hash) return;
+        if (syncMeta.enabled && u.role !== "manager") return; /* قواعد السحابة: الإعدادات للمدير */
         if (syncMeta.enabled && fb.status !== "online") { if ((tries || 0) < 20) upgradeHash(u, fresh, (tries || 0) + 1); return; }
         try {
             await saveUsers(function (list) {
@@ -582,6 +613,7 @@ async function closeUpTo(day, auto) {
 }
 async function autoCloseTick() {
     if (!S || !me || S.closeMode !== "auto") return;
+    if (syncMeta.enabled && me.role !== "manager") return; /* الإقفال يرفعه جهاز المدير؛ قواعد السحابة ترفضه من غيره */
     const today = clockDay();
     /* الإقفال التلقائي لا يعيد إقفال يوم أُعيد فتحه يدوياً */
     const pick = function () { return activityDays().filter(function (d) { return d < today && !closeOf(d); }); };
@@ -790,11 +822,11 @@ function renderSetup(main) {
             d.currencies.map(function (c, i) {
                 const fixed = c.code === "USD" || c.code === "SYP";
                 return "<tr><td><input type=\"checkbox\" data-c=\"enabled\" data-i=\"" + i + "\"" + (c.enabled ? " checked" : "") + (fixed ? " disabled" : "") + ' style="width:22px;min-height:22px"></td>' +
-                    '<td><input data-c="name" data-i="' + i + '" value="' + esc(c.name) + '"></td>' +
-                    '<td><input data-c="code" data-i="' + i + '" value="' + esc(c.code) + '"' + (fixed ? " readonly" : "") + ' maxlength="5" style="width:90px"></td>' +
-                    '<td><input data-c="symbol" data-i="' + i + '" value="' + esc(c.symbol) + '" style="width:80px"></td>' +
-                    '<td><input data-c="decimals" data-i="' + i + '" value="' + c.decimals + '" class="num-in" style="width:70px"></td>' +
-                    '<td><input data-c="strength" data-i="' + i + '" value="' + c.strength + '" class="num-in" style="width:70px"></td></tr>';
+                    '<td><input data-c="name" aria-label="اسم العملة" data-i="' + i + '" value="' + esc(c.name) + '"></td>' +
+                    '<td><input data-c="code" aria-label="رمز العملة" data-i="' + i + '" value="' + esc(c.code) + '"' + (fixed ? " readonly" : "") + ' maxlength="5" style="width:90px"></td>' +
+                    '<td><input data-c="symbol" aria-label="علامة العملة" data-i="' + i + '" value="' + esc(c.symbol) + '" style="width:80px"></td>' +
+                    '<td><input data-c="decimals" aria-label="المنازل العشرية" data-i="' + i + '" value="' + esc(c.decimals) + '" class="num-in" style="width:70px"></td>' +
+                    '<td><input data-c="strength" aria-label="القوة في التسعير" data-i="' + i + '" value="' + esc(c.strength) + '" class="num-in" style="width:70px"></td></tr>';
             }).join("") + "</tbody></table></div>" +
             '<p class="muted small">«القوة في التسعير» تحدد اتجاه السعر: العملة الأقوى تكون أساس الزوج (مثلاً 1 دولار = 112 ليرة).</p></div>' +
             '<div class="row"><button class="btn primary big" data-act="s-next">التالي</button><span class="spacer"></span>' +
@@ -814,8 +846,8 @@ function renderSetup(main) {
                 const orient = E.pairOf(tmp, "USD", c.code).base === "USD" ? c.symbol + " لكل 1 $" : "$ لكل 1 " + c.symbol;
                 const suggest = refs[c.code] ? (E.pairOf(tmp, "USD", c.code).base === "USD" ? refs[c.code] : E.ONE.div(refs[c.code])) : null;
                 return "<tr><td><b>" + esc(c.name) + "</b> <span class=\"muted\">" + esc(c.code) + "</span></td>" +
-                    '<td><input class="num-in" inputmode="decimal" data-o="qty" data-cur="' + c.code + '" value="' + esc(o.qty) + '" placeholder="0"></td>' +
-                    "<td>" + (c.code === "USD" ? "1" : '<input class="num-in" inputmode="decimal" data-o="rate" data-cur="' + c.code + '" value="' + esc(o.rate) + '" placeholder="' + (suggest ? fmtTrim(suggest, 4) : "") + '"><span class="hint muted small">' + esc(orient) + "</span>") + "</td>" +
+                    '<td><input class="num-in" inputmode="decimal" data-o="qty" data-cur="' + c.code + '" aria-label="رصيد ' + esc(c.name) + '" value="' + esc(o.qty) + '" placeholder="0"></td>' +
+                    "<td>" + (c.code === "USD" ? "1" : '<input class="num-in" inputmode="decimal" data-o="rate" data-cur="' + c.code + '" aria-label="تكلفة ' + esc(c.name) + '" value="' + esc(o.rate) + '" placeholder="' + (suggest ? fmtTrim(suggest, 4) : "") + '"><span class="hint muted small">' + esc(orient) + "</span>") + "</td>" +
                     '<td class="num" data-unit="' + c.code + '"></td><td class="num" data-total="' + c.code + '"></td></tr>';
             }).join("") + '<tr class="total"><td colspan="4">إجمالي قيمة الصندوق الافتتاحي</td><td class="num" id="openTotal"></td></tr></tbody></table></div>' +
             '<p class="error-text" id="setupErr"></p></div>' +
@@ -828,7 +860,7 @@ function renderSetup(main) {
         el.addEventListener("input", function () {
             const c = d.currencies[Number(el.dataset.i)], k = el.dataset.c;
             if (k === "enabled") c.enabled = el.checked;
-            else if (k === "decimals" || k === "strength") c[k] = parseInt(el.value, 10) || 0;
+            else if (k === "decimals" || k === "strength") c[k] = wholeNumber(el.value);
             else if (k === "code") c.code = el.value.trim().toUpperCase();
             else c[k] = el.value;
         });
@@ -875,7 +907,8 @@ function renderSetup(main) {
                     if (codes[c.code]) { toast("رمز العملة مكرر: " + esc(c.code), "bad"); return; }
                     codes[c.code] = 1;
                     if (!c.name.trim()) { toast("اسم العملة مطلوب", "bad"); return; }
-                    if (c.decimals < 0 || c.decimals > 8) { toast("المنازل العشرية بين 0 و8", "bad"); return; }
+                    if (!(c.decimals >= 0 && c.decimals <= 8)) { toast("المنازل العشرية لـ " + esc(c.name) + ": عدد صحيح بين 0 و8", "bad"); return; }
+                    if (!(c.strength >= 0)) { toast("القوة في التسعير لـ " + esc(c.name) + ": عدد صحيح", "bad"); return; }
                 }
             }
             if (d.step === 2) {
@@ -913,7 +946,7 @@ function renderSetup(main) {
                 set.currencies = d.currencies;
                 const changes = [set].concat(rateRecords(d.rates, tmp));
                 changes.push({ id: "opening", type: "opening", day: "", at: nowISO(), balances: balances, refRates: E.refRatesToStrings(E.refRates(tmp)) });
-                await commit(changes);
+                await commit(changes, { check: function (next, st, s2, prev) { const o = prev.get("opening"); return o && !o.deleted ? "وصل صندوق افتتاحي من جهاز أو تبويب آخر. أعد فتح الصفحة لاستعماله." : null; } });
                 setupDraft = null;
                 toast("تم إعداد الصندوق. يمكنك البدء بالعمليات.", "ok");
                 go("dashboard");
@@ -1127,8 +1160,8 @@ function ratesTable(pairs, rates, s, editable) {
             const r = rates[p.key] || {};
             const b = E.parse(r.buy), sl = E.parse(r.sell);
             return "<tr><td class=\"ltr\"><b>" + esc(p.key) + "</b></td><td class=\"small muted\">" + esc(pairText(p, s)) + "</td>" +
-                '<td><input class="num-in" inputmode="decimal" data-rate="' + esc(p.key) + '" data-side="buy" value="' + esc(r.buy || "") + '"' + (editable ? "" : " readonly") + ' style="min-width:110px"></td>' +
-                '<td><input class="num-in" inputmode="decimal" data-rate="' + esc(p.key) + '" data-side="sell" value="' + esc(r.sell || "") + '"' + (editable ? "" : " readonly") + ' style="min-width:110px"></td>' +
+                '<td><input class="num-in" inputmode="decimal" data-rate="' + esc(p.key) + '" data-side="buy" aria-label="سعر شراء ' + esc(p.key) + '" value="' + esc(r.buy || "") + '"' + (editable ? "" : " readonly") + ' style="min-width:110px"></td>' +
+                '<td><input class="num-in" inputmode="decimal" data-rate="' + esc(p.key) + '" data-side="sell" aria-label="سعر بيع ' + esc(p.key) + '" value="' + esc(r.sell || "") + '"' + (editable ? "" : " readonly") + ' style="min-width:110px"></td>' +
                 '<td class="num" data-spread="' + esc(p.key) + '">' + (b && sl ? fmtTrim(sl.minus(b), 6) : "—") + "</td>" +
                 '<td class="small muted">' + (r.updatedAt ? esc(fmtDateTime(r.updatedAt)) + (r.by ? " — " + esc(r.by) : "") : "—") + "</td></tr>";
         }).join("") + "</tbody></table></div>";
@@ -1168,8 +1201,19 @@ function rateRecords(rates, s) {
     });
     return out;
 }
+/* حفظ ما غيّره المستخدم فقط: سعر زوج آخر وصل من جهاز ثانٍ لا يعود لقيمته القديمة، والزوج نفسه ← تعارض */
+function changedRates(draft, base, latest) {
+    const same = function (a, b) { return !!a === !!b && (!a || (E.dec(a.buy).eq(E.dec(b.buy)) && E.dec(a.sell).eq(E.dec(b.sell)))); };
+    const out = {};
+    Object.keys(draft).forEach(function (k) {
+        if (same(draft[k], base[k])) return;
+        if (latest && !same(latest[k], base[k]) && !same(latest[k], draft[k])) throw new UserError("تغيّر سعر " + k + " من جهاز أو تبويب آخر بعد فتح هذه الصفحة. أعد فتح الأسعار وراجع السعر ثم احفظ.");
+        out[k] = draft[k];
+    });
+    return out;
+}
 function renderRates(main) {
-    const draft = clone(S.rates);
+    const draft = clone(S.rates), base = clone(S.rates);
     const editable = can("rates");
     const refs = ST.refs;
     main.innerHTML = pageHead("أسعار الشراء والبيع", "تُستدعى تلقائياً عند اختيار العملات، ويمكن تعديل السعر داخل العملية دون تغيير السعر الافتراضي. العمليات المحفوظة تحتفظ بسعرها الفعلي.") +
@@ -1191,12 +1235,12 @@ function renderRates(main) {
         if (!b || b.dataset.act !== "save-rates") return;
         const err = validateRates(S, draft, true);
         if (err) { toast(err, "bad"); return; }
-        const changes = rateRecords(draft, S);
+        const changes = rateRecords(changedRates(draft, base), S);
         if (!changes.length) { toast("لا تغييرات للحفظ", "info"); return; }
         if (!(await confirmRates(S, draft, S.rates))) return;
         b.disabled = true;
-        try { await commit(changes, { validate: false }); toast("تم حفظ الأسعار (" + changes.length + " زوج)", "ok"); render(); }
-        catch (er) { toast(failMsg(er), "bad"); b.disabled = false; }
+        try { await commit(function () { return rateRecords(changedRates(draft, base, S.rates), S); }, { validate: false }); toast("تم حفظ الأسعار (" + changes.length + " زوج)", "ok"); render(); }
+        catch (er) { toast(failText(er), "bad"); b.disabled = false; }
     };
 }
 
@@ -1450,7 +1494,7 @@ async function exSave() {
                 if (!editing && prev.has(rec.id)) return "حُفظت هذه العملية مسبقاً.";
                 if (editing && prev.get(rec.id) && (prev.get(rec.id).updatedAt || "") !== (f.baseUpdatedAt || "")) return "عُدّلت هذه العملية من جهاز أو تبويب آخر بعد أن فتحتها للتعديل. ألغِ التعديل وافتحها من جديد.";
                 if (editing && prev.get(rec.id) && prev.get(rec.id).deleted) return "حُذفت هذه العملية من جهاز أو تبويب آخر.";
-                if (!editing && isClosedIn(prev, rec.day)) return "أُقفل هذا اليوم للتو من جهاز أو تبويب آخر. أعد المحاولة.";
+                if (editing && isClosedIn(prev, rec.day)) return "أُقفل يوم هذه العملية من جهاز أو تبويب آخر. أعد فتح اليوم أولاً.";
                 return null;
             }
         });
@@ -1511,7 +1555,7 @@ function renderCashbox(main) {
         '<div id="cbInfo" class="muted small" style="margin-top:8px"></div><p class="error-text" id="cbErr"></p>' +
         '<button class="btn ' + (tab === "zero" ? "danger" : "primary") + ' big" data-act="cash-save"' + (allowed ? "" : " disabled") + ">" + CASH_KINDS[tab] + "</button></div>" +
         '<div class="card"><div class="row" style="margin-bottom:10px"><h3 style="margin:0">سجل حركات الصندوق</h3><span class="spacer"></span>' +
-        '<select id="mvCur" style="width:auto"><option value="">كل العملات</option>' + curOptions(ui.moveFilter, false) + "</select></div>" +
+        '<select id="mvCur" aria-label="تصفية الحركات حسب العملة" style="width:auto"><option value="">كل العملات</option>' + curOptions(ui.moveFilter, false) + "</select></div>" +
         '<div class="table-wrap"><table><thead><tr><th>التاريخ</th><th>الوقت</th><th>العملة</th><th>الرصيد السابق</th><th>التغيير</th><th>الرصيد الجديد</th><th>نوع الحركة</th><th>السبب</th><th>المرجع</th><th></th></tr></thead><tbody>' +
         (shown.length ? shown.map(function (m) {
             const rec = records.get(m.id);
@@ -1747,7 +1791,7 @@ async function applyCostChange(title, rec, before, oldText, newText, reason) {
         toast("تم اعتماد التعديل وإعادة الاحتساب", "ok");
         if (stale.length) toast("أيام مقفلة تحتاج إعادة اعتماد: " + stale.map(fmtDay).join("، "), "warn", 8000);
         render();
-    } catch (e) { toast(failMsg(e), "bad", 9000); }
+    } catch (e) { toast(failText(e), "bad", 9000); }
 }
 
 /* key: "cash:id" | "manual:id" | "opening:CUR" | "new" */
@@ -1888,12 +1932,18 @@ async function deleteRecordFlow(id) {
     const before = clone(rec);
     const upd = Object.assign(clone(rec), { deleted: true, deletedAt: nowISO(), deletedBy: me.username, deleteReason: reason });
     try {
-        await commit([upd, audit("delete", upd, before, reason)]);
+        await commit([upd, audit("delete", upd, before, reason)], {
+            check: function (next, st, s2, prev) {
+                const p = prev.get(id);
+                if (!p || p.deleted || (p.updatedAt || "") !== (before.updatedAt || "")) return "تغيّرت هذه الحركة من جهاز أو تبويب آخر. راجعها ثم أعد المحاولة.";
+                return rec.type !== "costadj" && isClosedIn(prev, rec.day) ? "أُقفل يوم هذه الحركة للتو من جهاز أو تبويب آخر." : null;
+            }
+        });
         toast("تم الحذف وإعادة الاحتساب", "ok");
         const stale = staleCloses();
         if (stale.length) toast("تأثرت أيام مقفلة لاحقة: " + stale.map(fmtDay).join("، "), "warn", 8000);
         render();
-    } catch (e) { toast(failMsg(e), "bad", 8000); }
+    } catch (e) { toast(failText(e), "bad", 8000); }
 }
 
 /* =========================================================
@@ -2114,7 +2164,7 @@ function renderClose(main) {
             reopened.map(function (c) {
                 return "<tr><td>" + fmtDay(c.day) + '</td><td class="wrap">' + esc(c.reopenReason || "") + "</td><td>" + esc(c.reopenedBy || "") + "</td><td>" + snapMoney(c.snapshot, "net") + '</td><td><button class="btn sm primary" data-reclose="' + c.day + '"' + (allowed ? "" : " disabled") + ">إعادة الإقفال</button></td></tr>";
             }).join("") + "</tbody></table></div></div>" : "") +
-        '<div class="card"><h3>إعادة فتح يوم مقفل</h3><div class="row"><select id="reDay" style="width:auto">' +
+        '<div class="card"><h3>إعادة فتح يوم مقفل</h3><div class="row"><select id="reDay" aria-label="اليوم المراد إعادة فتحه" style="width:auto">' +
         byType("close").filter(function (c) { return c.status === "closed"; }).sort(function (a, b) { return a.day < b.day ? 1 : -1; }).map(function (c) { return '<option value="' + c.day + '">' + fmtDay(c.day) + "</option>"; }).join("") +
         '</select><button class="btn" data-act="reopen"' + (allowed ? "" : " disabled") + ">إعادة فتح اليوم</button></div>" +
         '<p class="muted small">بعد إعادة الفتح يُسمح بتعديل عمليات اليوم، وتبقى نتيجة الإقفال السابقة محفوظة، ولا تُعرض النتائج المعدلة كمعتمدة حتى إعادة الإقفال.</p></div>';
@@ -2129,7 +2179,7 @@ function renderClose(main) {
             if (earlier.length) { toast("أقفل الأيام السابقة أولاً: " + earlier.map(fmtDay).join("، "), "bad"); return; }
             if (!(await confirmBox("إعادة إقفال " + fmtDay(d), snapshotTable(E.closeSnapshot(ST, d, S)), "إقفال"))) return;
             try { await commit([buildClose(d, false, "إعادة إقفال بعد التعديل")], { validate: false }); toast("أُعيد إقفال " + fmtDay(d), "ok"); render(); }
-            catch (er) { toast(failMsg(er), "bad"); }
+            catch (er) { toast(failText(er), "bad"); }
             return;
         }
         const b = e.target.closest("[data-act]");
@@ -2139,7 +2189,7 @@ function renderClose(main) {
             if (!(await confirmBox("إقفال اليوم " + fmtDay(today), (list.length > 1 ? "<p>سيتم إقفال: " + list.map(fmtDay).join("، ") + "</p>" : "") + snapshotTable(snap) + '<p class="muted small">بعد الإقفال تُسجل العمليات الجديدة في اليوم التالي، ولا يمكن تعديل عمليات هذا اليوم إلا بإعادة فتحه.</p>', "إقفال وترحيل"))) return;
             b.disabled = true;
             try { const n = await closeUpTo(today, false); toast("تم إقفال " + n + " يوم وترحيل الأرباح. اليوم المحاسبي المفتوح الآن: " + fmtDay(openDay()), "ok", 7000); render(); }
-            catch (er) { toast(failMsg(er), "bad"); b.disabled = false; }
+            catch (er) { toast(failText(er), "bad"); b.disabled = false; }
         }
         if (b.dataset.act === "reapprove") {
             const list = staleCloses();
@@ -2159,7 +2209,7 @@ function renderClose(main) {
                 });
                 await commit(changes, { validate: false }); toast("تمت إعادة الاعتماد", "ok"); render();
             }
-            catch (er) { toast(failMsg(er), "bad"); }
+            catch (er) { toast(failText(er), "bad"); }
         }
         if (b.dataset.act === "reopen") {
             const d = $("#reDay").value;
@@ -2176,7 +2226,7 @@ function renderClose(main) {
                 });
                 toast("أُعيد فتح " + fmtDay(d), "ok"); render();
             }
-            catch (er) { toast(failMsg(er), "bad"); }
+            catch (er) { toast(failText(er), "bad"); }
         }
     };
 }
@@ -2350,7 +2400,7 @@ function renderCount(main) {
     main.innerHTML = pageHead("جرد ومطابقة الصندوق", "اختياري — فتح هذه الصفحة لا يعدّل الأرصدة. اترك خانة «الفعلي» فارغة لاستثناء عملة (جرد عملة واحدة ممكن).") +
         '<div class="card"><div class="table-wrap"><table><thead><tr><th>العملة</th><th>الرصيد المسجل</th><th>الرصيد الفعلي</th><th>الفرق</th><th>الحالة</th><th>الفرق بالدولار (مرجعي)</th></tr></thead><tbody>' +
         curs(S).map(function (c) {
-            return "<tr><td><b>" + esc(c.name) + '</b></td><td class="num">' + fmtCur(E.cashOf(ST.curs[c.code]), c.code) + '</td><td><input class="num-in" inputmode="decimal" data-actual="' + c.code + '" value="' + esc(dr[c.code] || "") + '" style="min-width:140px"></td>' +
+            return "<tr><td><b>" + esc(c.name) + '</b></td><td class="num">' + fmtCur(E.cashOf(ST.curs[c.code]), c.code) + '</td><td><input class="num-in" inputmode="decimal" data-actual="' + c.code + '" aria-label="الرصيد الفعلي — ' + esc(c.name) + '" value="' + esc(dr[c.code] || "") + '" style="min-width:140px"></td>' +
                 '<td class="num" data-diff="' + c.code + '"></td><td data-st="' + c.code + '"></td><td class="num" data-usd="' + c.code + '"></td></tr>';
         }).join("") + "</tbody></table></div>" +
         '<div id="countSum" style="margin-top:12px"></div>' +
@@ -2462,7 +2512,7 @@ async function settleLater(id) {
             check: function (next, st, s, prev) { const p = prev.get(id); return p && (p.settled || p.settledBy) ? "سُوّي هذا الجرد مسبقاً." : null; }
         });
         toast("تمت التسوية", "ok"); render();
-    } catch (e) { toast(failMsg(e), "bad"); }
+    } catch (e) { toast(failText(e), "bad"); }
 }
 
 /* =========================================================
@@ -2543,7 +2593,7 @@ function renderProfitCount(main) {
             return '<div class="kpi pc-card t-' + esc(c.code) + '"><span class="code">' + esc(c.code) + '</span><div class="label">' + esc(c.name) + "</div>" +
                 '<label class="field"><span>الرصيد الافتتاحي (صباحاً)</span><input class="num-in" inputmode="decimal" data-pc="open" data-cur="' + c.code + '" value="' + esc(l.open) + '"></label>' +
                 '<label class="field"><span>الرصيد النهائي (فعلياً)</span><input class="num-in" inputmode="decimal" data-pc="close" data-cur="' + c.code + '" value="' + esc(l.close) + '"></label>' +
-                (c.code === S.base ? '<div class="field"><span>سعر الصرف</span><input value="1 (العملة الأساسية)" readonly></div>' :
+                (c.code === S.base ? '<div class="field"><span>سعر الصرف</span><input value="1 (العملة الأساسية)" readonly aria-label="سعر الصرف"></div>' :
                     '<label class="field"><span>سعر الصرف المعتمد (' + esc(costOrient(c.code).label) + ')</span><input class="num-in" inputmode="decimal" data-pc="rate" data-cur="' + c.code + '" value="' + esc(l.rate) + '"></label>') +
                 '<div class="kv pc-kv"><div>الافتتاحي $</div><div class="num" data-o="' + c.code + '"></div><div>النهائي $</div><div class="num" data-c="' + c.code + '"></div>' +
                 '<div>الفرق بالعملة</div><div class="num" data-dq="' + c.code + '"></div><div>الفرق $</div><div class="num" data-du="' + c.code + '"></div><div>الحالة</div><div data-st="' + c.code + '"></div></div></div>';
@@ -2608,7 +2658,7 @@ function renderProfitCount(main) {
             const reason = await promptBox("حذف الجرد " + (rec.no || ""), "يُحذف حذفاً منطقياً ويبقى في سجل التدقيق. لا يؤثر على أي رصيد.", "سبب الحذف", { danger: true, okText: "حذف" });
             if (!reason) return;
             const upd = Object.assign(clone(rec), { deleted: true, deletedAt: nowISO(), deletedBy: me.username, deleteReason: reason });
-            try { await commit([upd, audit("delete", upd, rec, reason)], { validate: false }); toast("تم حذف الجرد", "ok"); render(); } catch (er) { toast(failMsg(er), "bad"); }
+            try { await commit([upd, audit("delete", upd, rec, reason)], { validate: false }); toast("تم حذف الجرد", "ok"); render(); } catch (er) { toast(failText(er), "bad"); }
             return;
         }
         const b = e.target.closest("[data-act]");
@@ -2913,8 +2963,8 @@ function renderSettings(main) {
                     '<td><input data-sc="name" data-i="' + i + '" value="' + esc(c.name) + '" aria-label="اسم العملة"></td>' +
                     '<td><input data-sc="code" data-i="' + i + '" value="' + esc(c.code) + '"' + (locked ? ' readonly title="للعملة بيانات محفوظة؛ لا يمكن تغيير رمزها"' : "") + ' style="width:90px" aria-label="رمز ' + esc(c.name) + '"></td>' +
                     '<td><input data-sc="symbol" data-i="' + i + '" value="' + esc(c.symbol) + '" style="width:80px" aria-label="علامة ' + esc(c.name) + '"></td>' +
-                    '<td><input data-sc="decimals" data-i="' + i + '" value="' + c.decimals + '" class="num-in" style="width:70px" aria-label="المنازل العشرية لـ ' + esc(c.name) + '"></td>' +
-                    '<td><input data-sc="strength" data-i="' + i + '" value="' + c.strength + '" class="num-in" style="width:70px"' + (locked || opsExist ? " readonly" : "") + ' aria-label="القوة في التسعير لـ ' + esc(c.name) + '"></td></tr>';
+                    '<td><input data-sc="decimals" data-i="' + i + '" value="' + esc(c.decimals) + '" class="num-in" style="width:70px" aria-label="المنازل العشرية لـ ' + esc(c.name) + '"></td>' +
+                    '<td><input data-sc="strength" data-i="' + i + '" value="' + esc(c.strength) + '" class="num-in" style="width:70px"' + (locked || opsExist ? " readonly" : "") + ' aria-label="القوة في التسعير لـ ' + esc(c.name) + '"></td></tr>';
             }).join("") + "</tbody></table></div>" +
             '<p class="muted small">تعطيل عملة يخفيها من الواجهة والأزواج؛ لا يمكن تعطيل عملة لها رصيد. رمز العملة يُقفل بعد حفظ أي بيانات لها (ومنها الرصيد الافتتاحي) حتى لا يختفي رصيدها.</p></div>' : "") +
 
@@ -2976,7 +3026,7 @@ function renderSettings(main) {
         const h = function () {
             const c = set.currencies[Number(el.dataset.i)], k = el.dataset.sc;
             if (k === "enabled") c.enabled = el.checked;
-            else if (k === "decimals" || k === "strength") c[k] = parseInt(el.value, 10) || 0;
+            else if (k === "decimals" || k === "strength") c[k] = wholeNumber(el.value);
             else if (k === "code") c.code = el.value.trim().toUpperCase();
             else c[k] = el.value;
         };
@@ -3011,7 +3061,7 @@ function renderSettings(main) {
             if (opsExist) return;
             if (!(await confirmBox("إعادة الإعداد", "سيُحذف الإعداد الافتتاحي الحالي لتعيد إدخاله.", "متابعة"))) return;
             const o = Object.assign(clone(opening), { deleted: true, deletedAt: nowISO(), deleteReason: "إعادة الإعداد الافتتاحي" });
-            try { await commit([o, audit("delete", o, opening, "إعادة الإعداد الافتتاحي")], { validate: false }); setupDraft = null; go("dashboard"); } catch (er) { toast(failMsg(er), "bad"); }
+            try { await commit([o, audit("delete", o, opening, "إعادة الإعداد الافتتاحي")], { validate: false, check: function () { return ledgerOps().length ? "بدأت العمليات على جهاز أو تبويب آخر؛ لم يعد تغيير الإعداد الافتتاحي ممكناً." : null; } }); setupDraft = null; go("dashboard"); } catch (er) { toast(failText(er), "bad"); }
         }
         if (act === "wipe") wipeAll();
         if (act === "add-user") editUser(null);
@@ -3026,7 +3076,8 @@ function renderSettings(main) {
                 if (!/^[A-Z]{2,5}$/.test(c.code) || codes[c.code]) { toast("رمز عملة غير صالح أو مكرر: " + esc(c.code), "bad"); return; }
                 codes[c.code] = 1;
                 if (!c.name.trim()) { toast("اسم العملة مطلوب", "bad"); return; }
-                if (c.decimals < 0 || c.decimals > 8) { toast("المنازل العشرية بين 0 و8", "bad"); return; }
+                if (!(c.decimals >= 0 && c.decimals <= 8)) { toast("المنازل العشرية لـ " + esc(c.name) + ": عدد صحيح بين 0 و8", "bad"); return; }
+                    if (!(c.strength >= 0)) { toast("القوة في التسعير لـ " + esc(c.name) + ": عدد صحيح", "bad"); return; }
                 const st = ST.curs[c.code];
                 if (!c.enabled && st && !st.qty.isZero()) { toast("لا يمكن تعطيل " + esc(c.name) + " وفيها رصيد. صفّر رصيدها أولاً من إدارة الصندوق.", "bad"); return; }
             }
@@ -3056,7 +3107,7 @@ function renderSettings(main) {
                     return [merged, audit("edit", merged, latest, "تعديل الإعدادات")];
                 }, { validate: false });
                 ui.settingsBase = null; toast("تم حفظ الإعدادات", "ok"); render();
-            } catch (er) { toast(failMsg(er), "bad"); }
+            } catch (er) { toast(failText(er), "bad"); }
         }
     };
 }
@@ -3117,7 +3168,7 @@ function changePassword(id, forced) {
             if (self) { me = users().find(function (x) { return x.id === id; }); saveSession(); }
             toast("تم تغيير كلمة المرور. تُطبَّق على كل الأجهزة بعد المزامنة.", "ok");
             render();
-        } catch (e) { toast(failMsg(e), "bad"); }
+        } catch (e) { toast(failText(e), "bad"); }
     });
 }
 function editUser(id) {
@@ -3150,7 +3201,7 @@ function editUser(id) {
                     t.username = v.username; t.name = v.name; if (!(me && u.id === me.id)) t.role = v.role;
                 } else list.push({ id: nid, username: v.username, name: v.name, role: v.role, hash: fresh, mustChange: false });
             });
-            if (me) me = users().find(function (x) { return x.id === me.id; }) || me; toast("تم الحفظ", "ok"); render(); } catch (e) { toast(failMsg(e), "bad"); }
+            if (me) me = users().find(function (x) { return x.id === me.id; }) || me; toast("تم الحفظ", "ok"); render(); } catch (e) { toast(failText(e), "bad"); }
     });
 }
 async function deleteUser(id) {
@@ -3166,7 +3217,7 @@ async function deleteUser(id) {
             list.splice(i, 1);
         });
         toast("تم الحذف", "ok"); render();
-    } catch (e) { toast(failMsg(e), "bad"); }
+    } catch (e) { toast(failText(e), "bad"); }
 }
 async function wipeAll() {
     const v = await promptBox("حذف كل البيانات", '<p class="neg">لا يمكن التراجع. اكتب كلمة <b>حذف</b> للتأكيد.</p>', "التأكيد", { danger: true, okText: "حذف نهائي" });
@@ -3174,7 +3225,7 @@ async function wipeAll() {
     try {
         await DB.write([], [{ key: "sync", enabled: false, workspace: syncMeta.workspace, lastPull: 0, dirty: {}, lastSyncAt: 0, config: syncMeta.config || "" }], true);
         location.reload();
-    } catch (e) { toast(failMsg(e), "bad"); }
+    } catch (e) { toast(failText(e), "bad"); }
 }
 function toggleTheme() {
     const t = document.documentElement.getAttribute("data-theme") === "dark" ? "light" : "dark";
@@ -3200,6 +3251,23 @@ function downloadBackup() {
     lsSet("sx_last_backup", nowISO());
     toast("تم تنزيل النسخة الاحتياطية (" + records.size + " سجل). احفظها في مكان آمن خارج الجهاز.", "ok");
 }
+/* فحص شكل سجل قادم من خارج هذا الجهاز (نسخة أو سحابة): يمنع تعطّل النظام أو حقن محتوى في الصفحات */
+function recordProblem(r) {
+    const code = /^[A-Z]{2,5}$/;
+    if (r.day && !DAY_RE.test(r.day)) return "تاريخ غير صالح";
+    for (const k of ["at", "createdAt", "updatedAt", "closedAt"]) if (r[k] && (typeof r[k] !== "string" || isNaN(Date.parse(r[k])))) return "وقت غير صالح";
+    for (const k of ["cur", "inCur", "outCur", "extraCur"]) if (r[k] && !code.test(r[k])) return "رمز عملة غير صالح";
+    for (const k of ["inAmt", "outAmt", "amount", "usdValue", "buy", "sell", "unitCost"]) if (r[k] !== undefined && r[k] !== null && r[k] !== "" && E.parse(r[k]) === null) return "رقم غير صالح";
+    if (r.lines && (!Array.isArray(r.lines) || r.lines.some(function (l) { return !l || !code.test(l.cur); }))) return "سطور غير صالحة";
+    if (r.balances && Object.keys(r.balances).some(function (k) { return !code.test(k); })) return "رمز عملة غير صالح";
+    if (r.type === "rate" && !/^[A-Z]{2,5}\/[A-Z]{2,5}$/.test(r.pair || "")) return "زوج عملات غير صالح";
+    if (r.type === "close" && !r.deleted && (!r.snapshot || typeof r.snapshot !== "object" || !r.day)) return "إقفال غير صالح";
+    if (r.type === "settings" && !r.deleted) {
+        if (!Array.isArray(r.currencies) || !r.currencies.length || r.currencies.some(function (c) { return !c || !code.test(c.code) || !(Number(c.decimals) >= 0 && Number(c.decimals) <= 8) || !isFinite(Number(c.strength)); })) return "عملات غير صالحة";
+        if (!Array.isArray(r.users) || !r.users.length || r.users.some(function (u) { return !u || typeof u.id !== "string" || typeof u.username !== "string"; })) return "مستخدمون غير صالحين";
+    }
+    return null;
+}
 function validateBackup(obj) {
     if (!obj || obj.format !== BACKUP_FORMAT) return "الملف ليس نسخة احتياطية لنظام الصرافة الذكي.";
     if (typeof obj.version !== "number" || obj.version > BACKUP_VERSION) return "إصدار النسخة (" + obj.version + ") أحدث من هذا النظام. حدّث النظام أولاً.";
@@ -3208,7 +3276,9 @@ function validateBackup(obj) {
     const ids = {};
     for (const r of obj.records) {
         if (!r || typeof r !== "object" || typeof r.id !== "string" || !r.id || typeof r.type !== "string") return "الملف تالف: سجل غير صالح.";
-        if (ids[r.id]) return "الملف تالف: سجل مكرر " + r.id;
+        if (ids[r.id]) return "الملف تالف: سجل مكرر " + esc(r.id);
+        const bad = recordProblem(r);
+        if (bad) return "الملف تالف: " + esc(bad) + " في السجل " + esc(r.id);
         ids[r.id] = 1;
     }
     const sorted = obj.records.slice().sort(function (a, b) { return a.id < b.id ? -1 : 1; });
@@ -3218,7 +3288,7 @@ function validateBackup(obj) {
     try {
         const s = effectiveSettings(new Map(obj.records.map(function (r) { return [r.id, r]; })));
         E.replay(obj.records, s);
-    } catch (e) { return "تعذر إعادة بناء الأرصدة من النسخة: " + e.message; }
+    } catch (e) { return "تعذر إعادة بناء الأرصدة من النسخة: " + esc(e.message); }
     return null;
 }
 function pickRestoreFile() {
@@ -3246,11 +3316,22 @@ async function restoreFromFile(file) {
     const choice = await modal("<h3>استعادة نسخة احتياطية</h3>" + summary + '<div class="actions"><button class="btn danger" data-modal="ok">استعادة</button><button class="btn" data-modal="backup">تنزيل نسخة من الحالي أولاً</button><button class="btn" data-modal="cancel">إلغاء</button></div>');
     if (choice === "backup") { downloadBackup(); return restoreFromFile(file); }
     if (choice !== "ok") return;
+    let written = false;
     try {
         await withLock(async function () {
             /* معاملة واحدة: مسح + كتابة؛ أي فشل يلغي كل شيء ويبقي البيانات القديمة */
-            if (syncMeta.enabled) obj.records.forEach(function (r) { syncMeta.dirty[r.id] = true; });
-            await DB.write(obj.records, [syncMeta], true);
+            const saved = await DB.get("meta", "sync");
+            if (saved) syncMeta = saved;
+            const meta = clone(syncMeta);
+            if (meta.enabled) {
+                /* مزامنة من الصفر: يُرفع ما ليس في السحابة، ويعود منها ما ليس في النسخة وما هو أحدث */
+                meta.lastPull = 0; meta.joining = true; meta.dirty = {};
+                obj.records.forEach(function (r) { if (r.updatedAt) meta.dirty[r.id] = true; });
+            }
+            fbStopListen();
+            await DB.write(obj.records, [meta], true);
+            written = true;
+            syncMeta = meta;
             await reloadRecords();
         });
         recompute();
@@ -3258,12 +3339,15 @@ async function restoreFromFile(file) {
         const back = await DB.all("records");
         if (back.length !== obj.records.length) throw new Error("عدد السجلات بعد الاستعادة غير مطابق");
         if (channel) channel.postMessage({ t: "changed" });
-        fbSchedulePush();
+        fbStart();
         const u = findSessionUser();
         toast("تمت الاستعادة بنجاح (" + back.length + " سجل)" + (ST.negatives.length ? " — تنبيه: توجد أرصدة سالبة في البيانات المستعادة." : ""), "ok", 7000);
         if (!u) { logout(); return; }
         me = u; setupDraft = null; go("dashboard");
-    } catch (e) { toast("فشلت الاستعادة ولم تتغير البيانات: " + failMsg(e), "bad", 9000); }
+    } catch (e) {
+        if (!written) { fbStart(); toast("فشلت الاستعادة ولم تتغير البيانات: " + failText(e), "bad", 9000); }
+        else toast("كُتبت النسخة لكن التحقق منها لم يكتمل: " + failText(e) + " — أعد تحميل الصفحة وراجع الأرصدة.", "bad", 12000);
+    }
 }
 
 /* =========================================================
@@ -3273,6 +3357,7 @@ async function restoreFromFile(file) {
    - لمشاركة البيانات بين الجوالات: دخول Google مرة واحدة على كل جهاز،
      وقواعد Firestore تسمح فقط للبريد المسموح (انظر README.md).
    - كل سجل وثيقة: workspaces/{ws}/records/{id} = {id, json, updatedAt, deleted, syncedAt}
+   - الرفع مشروط (معاملة): لا يُكتب سجل فوق نسخة أحدث منه في السحابة، بل تُستلم الأحدث.
    - الحسم: الأحدث updatedAt يفوز. البيانات المحلية تعمل دون إنترنت وتُرفع عند عودة الاتصال.
    ========================================================= */
 const FB_DEFAULT_CONFIG = {
@@ -3284,7 +3369,7 @@ const FB_DEFAULT_CONFIG = {
     appId: "1:859204415987:web:2bfccb5c1d56a3eccc6286"
 };
 const FB_SDK = "https://www.gstatic.com/firebasejs/10.12.2/";
-const fb = { backend: null, loading: null, user: null, unsub: null, offUser: null, status: "off", error: "", pushTimer: null, pushing: false, pushAgain: false };
+const fb = { backend: null, loading: null, user: null, unsub: null, offUser: null, status: "off", error: "", pushTimer: null, pushing: false, pushAgain: false, retry: false, denied: {}, listenId: 0 };
 
 function fbConfig() {
     if (syncMeta.config) { try { return JSON.parse(syncMeta.config); } catch (e) { /* الافتراضي */ } }
@@ -3304,13 +3389,40 @@ function fbLoadBackend() {
     if (fb.backend) return Promise.resolve(fb.backend);
     if (window.__SX_FB_TEST) { fb.backend = window.__SX_FB_TEST; return Promise.resolve(fb.backend); }
     if (fb.loading) return fb.loading;
-    fb.loading = Promise.all([
-        import(FB_SDK + "firebase-app.js"), import(FB_SDK + "firebase-auth.js"), import(FB_SDK + "firebase-firestore.js")
-    ]).then(function (mods) {
+    const files = ["firebase-app.js", "firebase-auth.js", "firebase-firestore.js"].map(function (f) { return FB_SDK + f; });
+    /* التأكد من وصول الملفات قبل import: المتصفح يتذكر import الفاشل فلا ينجح بعده دون إعادة تحميل الصفحة */
+    fb.loading = Promise.all(files.map(function (u) { return fetch(u).then(function (r) { if (!r.ok) throw new Error("HTTP " + r.status); return r.arrayBuffer(); }); }))
+        .then(function () { return Promise.all(files.map(function (u) { return import(u); })); }).then(function (mods) {
         const appMod = mods[0], authMod = mods[1], fs = mods[2];
         const app = appMod.initializeApp(fbConfig(), "smart-exchange");
         const auth = authMod.getAuth(app);
         const db = fs.getFirestore(app);
+        const asDoc = function (v) { return { id: v.id, json: v.json || "", updatedAt: v.updatedAt || "", syncedAt: v.syncedAt ? v.syncedAt.toMillis() : 0 }; };
+        const ref = function (ws, id) { return fs.doc(db, "workspaces", ws, "records", fbDocId(id)); };
+        /* معاملة: تُقرأ نسخة السحابة أولاً ويُكتب فقط الجديد أو الأحدث. رفض القواعد لسجل واحد لا يوقف البقية */
+        const pushChunk = async function (ws, chunk) {
+            let readDone = false;
+            try {
+                return await fs.runTransaction(db, async function (tx) {
+                    readDone = false;
+                    const snaps = await Promise.all(chunk.map(function (r) { return tx.get(ref(ws, r.id)); }));
+                    readDone = true;
+                    const newer = [];
+                    snaps.forEach(function (snap, i) {
+                        const r = chunk[i], v = snap.exists() ? snap.data() : null;
+                        if (v && v.json === r.json) return;
+                        if (v && String(v.updatedAt || "") >= String(r.updatedAt || "")) { newer.push(asDoc(v)); return; }
+                        tx.set(ref(ws, r.id), { id: r.id, json: r.json, updatedAt: r.updatedAt, deleted: !!r.deleted, syncedAt: fs.serverTimestamp() });
+                    });
+                    return { newer: newer, denied: [] };
+                });
+            } catch (e) {
+                if (!readDone || !/permission-denied/.test((e && e.code) || "")) throw e;
+                if (chunk.length === 1) return { newer: [], denied: [chunk[0].id] };
+                const mid = chunk.length >> 1, a = await pushChunk(ws, chunk.slice(0, mid)), b = await pushChunk(ws, chunk.slice(mid));
+                return { newer: a.newer.concat(b.newer), denied: a.denied.concat(b.denied) };
+            }
+        };
         const col = function (ws) { return fs.collection(db, "workspaces", ws, "records"); };
         fb.backend = {
             onUser: function (cb) {
@@ -3334,23 +3446,19 @@ function fbLoadBackend() {
                         if (ch.type === "removed") return;
                         const v = ch.doc.data();
                         if (!v.syncedAt) return; /* كتابة محلية لم تؤكَّد بعد */
-                        docs.push({ id: v.id, json: v.json || "", updatedAt: v.updatedAt || "", syncedAt: v.syncedAt.toMillis() });
+                        docs.push(asDoc(v));
                     });
                     if (docs.length) onDocs(docs);
                 }, onError);
             },
-            push: function (ws, list) {
-                const chunks = [];
-                for (let i = 0; i < list.length; i += 300) chunks.push(list.slice(i, i + 300));
-                return chunks.reduce(function (p, chunk) {
-                    return p.then(function () {
-                        const batch = fs.writeBatch(db);
-                        chunk.forEach(function (r) {
-                            batch.set(fs.doc(db, "workspaces", ws, "records", fbDocId(r.id)), { id: r.id, json: r.json, updatedAt: r.updatedAt, deleted: !!r.deleted, syncedAt: fs.serverTimestamp() });
-                        });
-                        return batch.commit();
-                    });
-                }, Promise.resolve());
+            peek: async function (ws, id) { const snap = await fs.getDocFromServer(ref(ws, id)); return snap.exists() ? asDoc(snap.data()) : null; },
+            push: async function (ws, list) {
+                const out = { newer: [], denied: [] };
+                for (let i = 0; i < list.length; i += 100) {
+                    const r = await pushChunk(ws, list.slice(i, i + 100));
+                    out.newer.push.apply(out.newer, r.newer); out.denied.push.apply(out.denied, r.denied);
+                }
+                return out;
             }
         };
         return fb.backend;
@@ -3359,62 +3467,114 @@ function fbLoadBackend() {
 }
 async function saveSyncMeta() { await DB.write([], [syncMeta]); }
 /* مراقبة حساب Google مرة واحدة؛ تشغيل الاستماع والرفع منفصل ويُعاد عند كل تفعيل (B07) */
-function fbOnUser(user) {
-    fb.user = user;
+async function fbOnUser(user) {
+    fb.user = user; fb.denied = {};
     if (!syncMeta.enabled) { fbStopListen(); fb.status = "off"; renderSyncUI(); return; }
-    if (user) { fb.status = "online"; fb.error = ""; fbListen(); fbPushNow(); }
-    else { fb.status = "signedout"; fbStopListen(); }
+    if (!user) { fb.status = "signedout"; fbStopListen(); renderSyncUI(); return; }
+    if (syncMeta.joining && !(await fbJoin(user))) { renderSyncUI(); return; }
+    fb.status = "online"; fb.error = ""; fb.retry = false;
+    fbListen(); fbPushNow();
     renderSyncUI();
+}
+/* أول انضمام إلى مساحة (أو بعد استعادة نسخة): تُفحص السحابة قبل رفع أي شيء.
+   - فيها صندوق آخر غير صندوق هذا الجهاز ← توقف دون خلط البيانات.
+   - فيها صندوق وهذا الجهاز بلا صندوق ← يستلم كل شيء منها، ولا يرفع إعداداته الأولية فوق إعدادات المحل. */
+async function fbJoin(user) {
+    let cloud = null;
+    try {
+        const doc = fb.backend.peek ? await fb.backend.peek(fbWs(), "opening") : null;
+        if (doc) cloud = JSON.parse(doc.json);
+    } catch (e) {
+        if (syncMeta.enabled) { fb.status = "error"; fb.error = fbErrText(e); fb.retry = !/permission-denied/.test((e && e.code) || ""); }
+        return false;
+    }
+    if (!syncMeta.enabled || fb.user !== user) return false;
+    if (cloud && cloud.deleted) cloud = null;
+    const mine = hasOpening() ? records.get("opening") : null;
+    const other = !!(cloud && mine && cloud.createdAt && mine.createdAt && cloud.createdAt !== mine.createdAt);
+    await withLock(async function () {
+        const saved = await DB.get("meta", "sync");
+        if (saved) syncMeta = saved;
+        syncMeta.joining = false;
+        if (other) { syncMeta.enabled = false; syncMeta.dirty = {}; }
+        else if (cloud && !mine) { syncMeta.adopt = true; syncMeta.dirty = {}; }
+        await saveSyncMeta();
+    });
+    if (!other) return true;
+    fb.status = "off"; fbStopListen(); render();
+    modal('<h3>لم تُفعَّل المزامنة</h3><div class="alert bad">المساحة «' + esc(fbWs()) + "» فيها صندوق آخر مختلف عن صندوق هذا الجهاز. لم يُرفع شيء ولم يتغير شيء هنا ولا في السحابة.</div>" +
+        "<p>لكي يعمل الجهازان على الصندوق نفسه: نزّل نسخة احتياطية من الجهاز الأصلي واستعدها هنا ثم فعّل المزامنة. وإن كان هذا محلاً مستقلاً فاختر اسم مساحة آخر.</p>" +
+        '<div class="actions"><button class="btn primary" data-modal="cancel">حسناً</button></div>');
+    return false;
 }
 async function fbStart() {
     if (!syncMeta.enabled) { fbStopListen(); fb.status = "off"; renderSyncUI(); return; }
     fb.status = "connecting"; renderSyncUI();
     try {
         const b = await fbLoadBackend();
-        if (fb.offUser) { fbOnUser(fb.user); return; }
+        if (fb.offUser) { await fbOnUser(fb.user); return; }
         fb.offUser = b.onUser(fbOnUser);
     } catch (e) {
         fb.loading = null;
-        fb.status = "error"; fb.error = "تعذر تحميل Firebase — تحقق من الاتصال بالإنترنت.";
-        console.error(e);
+        fb.status = "error"; fb.retry = true; fb.error = "تعذر تحميل Firebase — تحقق من الاتصال بالإنترنت. ستُعاد المحاولة تلقائياً.";
+        console.warn("firebase", e);
         renderSyncUI();
     }
 }
-function fbStopListen() { if (fb.unsub) { try { fb.unsub(); } catch (e) { /* */ } fb.unsub = null; } }
+/* استئناف المزامنة تلقائياً: عند عودة الإنترنت أو الرجوع إلى الصفحة وكل نصف دقيقة */
+function fbResume() {
+    if (!syncMeta.enabled || navigator.onLine === false || fb.status === "connecting") return;
+    if (fb.status === "error" && fb.retry) fbStart();
+    else if (fb.user && fb.status === "online") fbPushNow();
+}
+function fbStopListen() { fb.listenId++; if (fb.unsub) { try { fb.unsub(); } catch (e) { /* */ } fb.unsub = null; } }
 function fbListen() {
     fbStopListen();
     if (!syncMeta.enabled || !fb.backend) return;
-    fb.unsub = fb.backend.listen(fbWs(), syncMeta.lastPull || 0, fbApplyRemote, function (err) {
-        fb.status = "error"; fb.error = fbErrText(err); renderSyncUI();
+    const id = fb.listenId;
+    fb.unsub = fb.backend.listen(fbWs(), syncMeta.lastPull || 0, function (docs) { return fbApplyRemote(docs, id); }, function (err) {
+        if (id !== fb.listenId) return;
+        fb.status = "error"; fb.error = fbErrText(err); fb.retry = !/permission-denied/.test((err && err.code) || ""); renderSyncUI();
     });
 }
-async function fbApplyRemote(docs) {
+/* listenId: دفعة من الاستماع (تقدّم lastPull). دونه: نسخ أحدث أعادها الرفع المشروط */
+async function fbApplyRemote(docs, listenId) {
     if (!syncMeta.enabled) return;
+    const fromListen = listenId !== undefined;
     let applied = 0;
     try {
         await withLock(async function () {
+            if (fromListen && listenId !== fb.listenId) return; /* استماع أُوقف: ستصل الدفعة نفسها من الاستماع الجديد */
             await reloadRecords();
             const saved = await DB.get("meta", "sync");
             if (saved) syncMeta = saved;
-            const changes = [];
-            let maxSynced = syncMeta.lastPull || 0;
+            const changes = [], meta = clone(syncMeta);
+            let maxSynced = meta.lastPull || 0;
             docs.forEach(function (d) {
                 maxSynced = Math.max(maxSynced, d.syncedAt || 0);
                 let rec;
                 try { rec = JSON.parse(d.json); } catch (e) { return; }
                 if (!rec || typeof rec !== "object" || rec.id !== d.id || typeof rec.type !== "string") return;
-                const local = records.get(d.id);
-                if (local && String(local.updatedAt || "") >= String(rec.updatedAt || "")) return;
+                const bad = recordProblem(rec);
+                if (bad) { console.warn("sync: skipped invalid record", rec.id, bad); return; }
+                const local = records.get(d.id), mine = String((local && local.updatedAt) || ""), theirs = String(rec.updatedAt || "");
+                /* نسختان بالوقت نفسه ومحتوى مختلف: الرفع المشروط يُبقي نسخة السحابة، فتُعتمد هنا أيضاً */
+                if (local && !(meta.adopt && !meta.dirty[d.id]) && (fromListen ? mine >= theirs : mine > theirs)) return;
                 changes.push(rec);
-                delete syncMeta.dirty[d.id];
+                delete meta.dirty[d.id];
             });
-            syncMeta.lastPull = maxSynced;
-            syncMeta.lastSyncAt = Date.now();
-            await DB.write(changes, [syncMeta]);
+            if (fromListen) { meta.lastPull = maxSynced; delete meta.adopt; }
+            meta.lastSyncAt = Date.now();
+            await DB.write(changes, [meta]);
+            syncMeta = meta;
             changes.forEach(function (r) { records.set(r.id, r); });
             applied = changes.length;
         });
-    } catch (e) { fb.error = failMsg(e); renderSyncUI(); return; }
+    } catch (e) {
+        /* لم تُحفظ الدفعة: يُعاد طلبها من آخر نقطة محفوظة بدل أن تتجاوزها الدفعات اللاحقة */
+        fbStopListen();
+        fb.status = "error"; fb.retry = true; fb.error = failMsg(e); renderSyncUI(); return;
+    }
     if (applied) {
         recompute();
         if (channel) channel.postMessage({ t: "changed" });
@@ -3433,23 +3593,39 @@ function fbSchedulePush() {
 async function fbPushNow() {
     if (!syncMeta.enabled) return { ok: false, error: "المزامنة متوقفة على هذا الجهاز." };
     if (!fb.user || !fb.backend) return { ok: false, error: "سجّل الدخول بحساب Google أولاً." };
+    if (syncMeta.joining) return { ok: false, error: fb.error || "جارٍ فحص المساحة المشتركة." };
     if (fb.pushing) { fb.pushAgain = true; return { ok: false, busy: true, error: "يجري رفع سابق؛ أعد المحاولة بعد لحظات." }; }
-    const ids = Object.keys(syncMeta.dirty || {});
-    if (!ids.length) return { ok: true, pushed: 0 };
+    if (!Object.keys(syncMeta.dirty || {}).length) return { ok: true, pushed: 0 };
     fb.pushing = true; renderSyncUI();
     let result;
     try {
-        const list = ids.map(function (id) { return records.get(id); }).filter(Boolean).map(function (r) {
-            return { id: r.id, json: JSON.stringify(r), updatedAt: r.updatedAt || "", deleted: !!r.deleted };
+        /* أحدث نسخة من كل التبويبات */
+        const list = await withLock(async function () {
+            await reloadRecords();
+            const saved = await DB.get("meta", "sync");
+            if (saved) syncMeta = saved;
+            /* ما رفضته القواعد لا يُعاد إرساله حتى يتغير أو يطلب المستخدم المزامنة */
+            return Object.keys(syncMeta.dirty).map(function (id) { return records.get(id); }).filter(function (r) { return r && fb.denied[r.id] !== (r.updatedAt || ""); })
+                .map(function (r) { return { id: r.id, json: JSON.stringify(r), updatedAt: r.updatedAt || "", deleted: !!r.deleted }; });
         });
-        await fb.backend.push(fbWs(), list);
-        const saved = await DB.get("meta", "sync");
-        if (saved) syncMeta = saved;
-        list.forEach(function (x) { const cur = records.get(x.id); if (!cur || (cur.updatedAt || "") === x.updatedAt) delete syncMeta.dirty[x.id]; });
-        syncMeta.lastSyncAt = Date.now();
-        await saveSyncMeta();
-        fb.error = "";
-        result = { ok: true, pushed: list.length };
+        const res = (list.length && await fb.backend.push(fbWs(), list)) || {}, newer = res.newer || [], denied = res.denied || [];
+        const keep = {};
+        newer.forEach(function (d) { keep[d.id] = 1; });
+        list.forEach(function (x) { if (denied.indexOf(x.id) >= 0) { keep[x.id] = 1; fb.denied[x.id] = x.updatedAt; } else delete fb.denied[x.id]; });
+        /* داخل القفل وعلى أحدث نسخة: حفظ متزامن من تبويب آخر لا يفقد علامة «بانتظار الرفع» */
+        await withLock(async function () {
+            await reloadRecords();
+            const saved = await DB.get("meta", "sync");
+            if (saved) syncMeta = saved;
+            list.forEach(function (x) { const cur = records.get(x.id); if (!keep[x.id] && cur && (cur.updatedAt || "") === x.updatedAt) delete syncMeta.dirty[x.id]; });
+            Object.keys(syncMeta.dirty).forEach(function (id) { if (!records.has(id)) delete syncMeta.dirty[id]; });
+            if (list.length > denied.length) syncMeta.lastSyncAt = Date.now();
+            await saveSyncMeta();
+        });
+        if (newer.length) await fbApplyRemote(newer);
+        const refused = Object.keys(syncMeta.dirty).filter(function (id) { return fb.denied[id] !== undefined; });
+        fb.error = refused.length ? "رفضت قواعد Firestore رفع " + refused.length + " سجل من هذا الحساب" + (refused.indexOf("settings") >= 0 ? " (منها الإعدادات أو كلمات المرور، ويعدّلها حساب المدير فقط)" : "") + ". بقية التغييرات تُرفع كالمعتاد." : "";
+        result = refused.length ? { ok: false, error: fb.error } : { ok: true, pushed: list.length - newer.length };
     } catch (e) { fb.error = fbErrText(e); console.warn("push", e); result = { ok: false, error: fb.error }; }
     finally {
         fb.pushing = false; renderSyncUI();
@@ -3462,10 +3638,16 @@ async function syncAction(act) {
         if (!can("settings") && hasOpening()) { toast("تفعيل المزامنة للمدير", "bad"); return; }
         const ws = ($("#fbWs") && $("#fbWs").value.trim()) || fbWs();
         if (!/^[A-Za-z0-9_-]{2,40}$/.test(ws)) { toast("اسم المساحة المشتركة: أحرف إنجليزية وأرقام فقط", "bad"); return; }
-        syncMeta.enabled = true; syncMeta.workspace = ws; syncMeta.lastPull = 0; syncMeta.dirty = {};
-        /* أول مزامنة: رفع كل السجلات المحلية (الإعدادات الافتراضية غير المعدلة لا تُرفع) */
-        records.forEach(function (r) { if (r.updatedAt) syncMeta.dirty[r.id] = true; });
-        await saveSyncMeta();
+        await withLock(async function () {
+            await reloadRecords();
+            const saved = await DB.get("meta", "sync");
+            if (saved) syncMeta = saved;
+            /* أول مزامنة: فحص المساحة (fbJoin) ثم رفع السجلات المحلية (الإعدادات الافتراضية غير المعدلة لا تُرفع) */
+            syncMeta.enabled = true; syncMeta.workspace = ws; syncMeta.lastPull = 0; syncMeta.dirty = {}; syncMeta.joining = true; delete syncMeta.adopt;
+            records.forEach(function (r) { if (r.updatedAt) syncMeta.dirty[r.id] = true; });
+            await saveSyncMeta();
+        });
+        recompute();
         await fbStart();
         if (fb.backend && !fb.user) syncAction("signin");
         render();
@@ -3480,7 +3662,8 @@ async function syncAction(act) {
     }
     if (act === "now") {
         if (!fb.user) { toast("سجّل الدخول بحساب Google أولاً", "info"); return; }
-        fbListen();
+        fb.denied = {};
+        if (fb.status !== "online" || syncMeta.joining) await fbStart(); else fbListen();
         const res = await fbPushNow();
         const left = Object.keys(syncMeta.dirty || {}).length;
         if (res && res.ok && !left) toast("تم رفع كل التغييرات" + (res.pushed ? " (" + res.pushed + " سجل)" : "") + "، والاستماع لتغييرات الأجهزة الأخرى يعمل.", "ok");
@@ -3648,9 +3831,9 @@ async function init() {
             renderSoft();
         } catch (e) { console.warn(e); }
     };
-    window.addEventListener("online", function () { fbPushNow(); renderSyncUI(); });
+    window.addEventListener("online", function () { fbResume(); renderSyncUI(); });
     window.addEventListener("offline", renderSyncUI);
-    document.addEventListener("visibilitychange", function () { if (!document.hidden) { autoCloseTick(); fbPushNow(); } });
+    document.addEventListener("visibilitychange", function () { if (!document.hidden) { autoCloseTick(); fbResume(); } });
 
     setInterval(function () {
         const c = $("#exClock");
@@ -3658,6 +3841,7 @@ async function init() {
     }, 1000);
     let lastDay = clockDay();
     setInterval(function () {
+        fbResume();
         if (!me) return;
         const d = clockDay();
         if (d !== lastDay) { lastDay = d; renderTop(); }
@@ -3669,7 +3853,7 @@ async function init() {
     fbStart();
 
     if ("serviceWorker" in navigator && (location.protocol === "https:" || location.hostname === "localhost" || location.hostname === "127.0.0.1")) {
-        navigator.serviceWorker.register("sw.js").catch(function () {});
+        navigator.serviceWorker.register("sw.js").then(function (r) { return r.update(); }).catch(function () {});
     }
 }
 init();
