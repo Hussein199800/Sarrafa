@@ -4,7 +4,7 @@
 <head>
     <meta charset="UTF-8">
     <!-- سياسة أمان المحتوى: لا تعمل إلا سكربتات النظام وFirebase. عند تعديل سكربت المظهر أدناه تُحدَّث بصمته (يفحصها tests/hardening.mjs) -->
-    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-XL1YiA6aQjXZZHHXw5A0wG3QwUNqwOoJ1wmdSVx+lRQ=' https://www.gstatic.com https://apis.google.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://*.googleusercontent.com https://www.google.com https://www.gstatic.com; connect-src 'self' https://www.gstatic.com https://apis.google.com https://*.googleapis.com https://*.firebaseapp.com https://*.web.app; frame-src https://*.firebaseapp.com https://*.web.app https://accounts.google.com https://apis.google.com; object-src 'none'; base-uri 'self'; form-action 'self'">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-XL1YiA6aQjXZZHHXw5A0wG3QwUNqwOoJ1wmdSVx+lRQ=' https://www.gstatic.com https://apis.google.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://*.googleusercontent.com https://www.google.com https://www.gstatic.com; connect-src 'self' https://api.telegram.org https://www.gstatic.com https://apis.google.com https://*.googleapis.com https://*.firebaseapp.com https://*.web.app; frame-src https://*.firebaseapp.com https://*.web.app https://accounts.google.com https://apis.google.com; object-src 'none'; base-uri 'self'; form-action 'self'">
 
     <!-- الوضع النهاري/الليلي قبل رسم الصفحة (بلا وميض): اختيار المستخدم، وإلا إعداد الجهاز -->
     <script>
@@ -23,12 +23,12 @@
     <meta name="description" content="نظام لإدارة عمليات الصرافة والأرباح وأرصدة الصندوق">
 
     <!-- الخط والأيقونات محلية: تعمل دون إنترنت من أول فتح -->
-    <link rel="stylesheet" href="vendor/fonts/fonts.css?v=1.4.0">
+    <link rel="stylesheet" href="vendor/fonts/fonts.css?v=1.5.0">
     <meta name="theme-color" content="#17151c">
     <link rel="manifest" href="manifest.webmanifest">
     <link rel="icon" type="image/svg+xml" href="icon.svg">
 
-    <link rel="stylesheet" href="style.css?v=1.4.0">
+    <link rel="stylesheet" href="style.css?v=1.5.0">
 </head>
 
 <body>
@@ -44,6 +44,8 @@
                 <h1>نظام الصرافة الذكي</h1>
                 <p class="login-subtitle" id="bootMsg">جارٍ تحميل البيانات…</p>
             </div>
+            <!-- هيكل الصفحة أثناء القراءة: يظهر فقط إن طال التحميل -->
+            <div class="boot-skeleton" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
         </div>
     </div>
 
@@ -92,6 +94,7 @@
                     <span id="dayBadge"><span></span></span>
                 </div>
             </div>
+            <button type="button" class="top-btn" id="searchBtn" aria-label="بحث شامل" title="بحث شامل (Ctrl+K)" aria-keyshortcuts="Control+K Meta+K"><i class="ti ti-search" aria-hidden="true"></i></button>
             <button type="button" id="syncBadge" class="sync-pill" aria-label="حالة المزامنة"><i class="ti ti-device-mobile" aria-hidden="true"></i><span></span><b class="sync-short"></b></button>
             <button type="button" class="top-btn" id="themeBtn" aria-label="تبديل الوضع النهاري والليلي">
                 <i class="ti ti-moon theme-when-light"></i><i class="ti ti-sun theme-when-dark"></i>
@@ -120,12 +123,12 @@
     <!-- منطقة الطباعة -->
     <div id="printArea" class="print-area"></div>
 
-    <script src="vendor/decimal.js?v=1.4.0"></script>
-    <script src="engine.js?v=1.4.0"></script>
-    <script src="auth.js?v=1.4.0"></script>
-    <script src="xlsx-lite.js?v=1.4.0"></script>
-    <script src="art.js?v=1.4.0"></script>
-    <script src="script.js?v=1.4.0"></script>
+    <script src="vendor/decimal.js?v=1.5.0"></script>
+    <script src="engine.js?v=1.5.0"></script>
+    <script src="auth.js?v=1.5.0"></script>
+    <script src="xlsx-lite.js?v=1.5.0"></script>
+    <script src="art.js?v=1.5.0"></script>
+    <script src="script.js?v=1.5.0"></script>
 </body>
 
 </html>

@@ -86,14 +86,15 @@
     /* أجهزة Apple: خط النظام (SF Arabic)؛ غيرها: Readex Pro المحلي، وهو خط حاسبة التقاعد */
     --font-body: -apple-system, "Readex Pro", "Segoe UI", Tahoma, Arial, sans-serif;
 
-    --fs-xs: 12px;
-    --fs-sm: 13px;
-    --fs-md: 15px;
-    --fs-base: 16px;
-    --fs-lg: 17px;
-    --fs-xl: 20px;
-    --fs-2xl: 24px;
-    --fs-3xl: 30px;
+    --k: 1; /* حجم الخط على هذا الجهاز (applyLook) */
+    --fs-xs: calc(12px * var(--k));
+    --fs-sm: calc(13px * var(--k));
+    --fs-md: calc(15px * var(--k));
+    --fs-base: calc(16px * var(--k));
+    --fs-lg: calc(17px * var(--k));
+    --fs-xl: calc(20px * var(--k));
+    --fs-2xl: calc(24px * var(--k));
+    --fs-3xl: calc(30px * var(--k));
 
     --ease: cubic-bezier(0.22, 1, 0.36, 1);
 }
@@ -841,6 +842,167 @@ summary::-webkit-details-marker { display: none; }
     .lcard:hover .l-go .ti { transform: translateX(-3px); }
 }
 
+/* ================= بحث واختصارات وفلاتر (1.5.0) ================= */
+
+kbd { display: inline-block; direction: ltr; padding: 1px 6px; border: 1px solid var(--line-strong); border-radius: 6px; background: var(--surface-2); color: var(--text-2); font: 600 11px/1.5 var(--font-body); }
+@media (hover: none) { kbd, .keys { display: none; } }
+.find-box { display: flex; align-items: center; position: relative; }
+.find-box > .ti { position: absolute; inset-inline-start: 16px; font-size: 22px; color: var(--accent); pointer-events: none; }
+.find-box input { height: 54px; padding-inline-start: 48px; border-radius: 999px; }
+.find-list { display: grid; gap: 4px; margin-top: 14px; }
+.find-item { display: flex; align-items: center; gap: 12px; width: 100%; padding: 8px 10px; border: 1px solid transparent; border-radius: var(--r-md); background: none; color: var(--text); text-align: right; }
+.find-item:hover, .find-item:focus-visible { background: var(--surface-2); border-color: var(--line-strong); outline: none; }
+.find-item .l-ic { width: 40px; height: 40px; font-size: 21px; border-radius: 13px; }
+.modal .keys { align-self: center; margin-inline-start: auto; }
+.chat-pick { width: 100%; height: auto; min-height: 56px; padding-block: 8px; justify-content: space-between; white-space: normal; }
+
+.lf-acts { align-self: end; grid-column: span 2; }
+.log-quick { margin-bottom: 14px; gap: 10px 16px; }
+.chips { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.chip { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 0 14px; border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent); border-radius: 999px; background: var(--accent-soft); color: var(--accent-strong); font-size: var(--fs-sm); font-weight: 600; }
+.chip:hover { border-color: var(--accent); }
+.chip:focus-visible { outline: none; box-shadow: var(--ring); }
+
+.ex-pairs button { height: 32px; padding: 0 10px; }
+.s-exchange .page-title .row { gap: 8px 18px; }
+
+/* ================= الجرد بالفئات ================= */
+
+.notes { padding: 14px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface); }
+.notes h4 { margin-bottom: 10px; color: var(--tone); }
+.notes label { display: grid; grid-template-columns: 76px minmax(0, 1fr); align-items: center; gap: 10px; margin-bottom: 6px; }
+.notes label .num { text-align: left; font-weight: 600; }
+.notes-sum { margin-top: 10px; padding-top: 10px; border-top: 1px dashed var(--line-strong); font-size: var(--fs-sm); color: var(--text-2); }
+.notes-sum b { color: var(--heading); font-size: var(--fs-base); }
+
+/* ================= حركة السعر ورسم الأرباح ================= */
+
+.price-line { --buy: #1b7fa3; --sell: #c2582f; margin-top: 12px; }
+[data-theme="dark"] .price-line, [data-theme="dark"] .price-line + .legend { --buy: #2f9ac0; --sell: #d9714a; }
+.price-line path { fill: none; stroke-width: 2; stroke: var(--buy); stroke-linejoin: round; }
+.price-line .l-sell { stroke: var(--sell); stroke-dasharray: 7 4; }
+.price-line + .legend { --buy: #1b7fa3; --sell: #c2582f; }
+.legend .k-buy, .legend .k-sell { width: 20px; height: 0; border-radius: 0; background: none; border-top: 2px solid var(--buy); }
+.legend .k-sell { border-top: 2px dashed var(--sell); }
+
+.act-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-start; gap: 12px 20px; margin-bottom: 12px; }
+.act-head h3 { font-size: var(--fs-lg); }
+.act-total { font-size: var(--fs-xl); font-weight: 700; }
+.act-plot { position: relative; border-radius: var(--r-md); touch-action: pan-y; cursor: crosshair; }
+.act-plot:focus-visible { outline: none; box-shadow: var(--ring); }
+.act-bar { transition: opacity 0.25s; }
+.act-plot.picking .act-bar:not(.on) { opacity: 0.4; }
+.act-tip { position: absolute; top: -6px; z-index: 2; transform: translateX(-50%); padding: 8px 14px; border: 1px solid var(--line-strong); border-radius: var(--r-md); background: var(--surface); box-shadow: var(--sh-2); white-space: nowrap; pointer-events: none; }
+.act-tip small { display: block; color: var(--text-2); font-size: var(--fs-xs); }
+.act-table { max-height: 320px; overflow-y: auto; }
+
+/* ================= لوحة أسعار الزبائن ================= */
+
+.board { position: fixed; inset: 0; z-index: 900; display: flex; flex-direction: column; gap: 3vh; overflow: auto; padding: max(4vh, env(safe-area-inset-top)) 5vw max(3vh, env(safe-area-inset-bottom)); background: var(--grad-ink); color: var(--ink-text); outline: none; }
+.board header { display: flex; align-items: center; justify-content: center; gap: 20px; }
+.board .seal { width: clamp(52px, 8vmin, 92px); height: auto; }
+.board h2 { color: var(--ink-text); font-size: clamp(26px, 5.5vmin, 60px); }
+.board header p { color: var(--sand); font-size: clamp(16px, 2.6vmin, 28px); }
+.board-table { flex: 1; display: flex; flex-direction: column; justify-content: center; width: 100%; max-width: 1400px; margin: 0 auto; }
+.board-row { display: grid; grid-template-columns: 1.5fr 1fr 1fr; gap: 12px; align-items: center; padding: clamp(12px, 2.6vh, 34px) 8px; border-top: 1px solid var(--ink-line); }
+.board-row.head { border: 0; padding-block: 4px; color: var(--ink-muted); font-size: clamp(16px, 2.6vmin, 28px); }
+.board-row > span:not(:first-child) { text-align: center; }
+.board-row b { display: block; font-size: clamp(19px, 4vmin, 44px); line-height: 1.35; }
+.board-row small { color: var(--ink-muted); font-size: clamp(14px, 2.2vmin, 24px); }
+.board-row .num { font-size: clamp(28px, 8vmin, 92px); font-weight: 700; line-height: 1.2; }
+.board footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; color: var(--ink-muted); }
+.board .btn { color: var(--ink-text); border-color: rgba(235, 228, 245, 0.35); }
+.board .btn:hover { background: rgba(255, 255, 255, 0.12); color: #fff; }
+
+/* ================= مؤثرات تنقل معلومة ================= */
+
+.delta { display: inline-block; direction: ltr; unicode-bidi: isolate; padding: 1px 9px; border-radius: 999px; font-size: var(--fs-xs); font-weight: 700; background: var(--success-bg); }
+.delta.neg { background: var(--danger-bg); }
+[data-rec] { position: relative; }
+.flash::after { content: "" !important; position: absolute; inset: 0; z-index: 2; display: block; pointer-events: none; background: var(--success); opacity: 0.14; }
+.toast { position: relative; overflow: hidden; }
+.toast-bar { position: absolute; inset: auto 0 0; height: 4px; background: rgba(255, 255, 255, 0.65); transform-origin: right; }
+.boot-skeleton { display: grid; gap: 12px; padding: 24px; }
+.boot-skeleton i { height: 18px; border-radius: 9px; background: var(--surface-3); }
+.boot-skeleton i:first-child { height: 64px; border-radius: var(--r-md); }
+.boot-skeleton i:nth-child(3) { width: 78%; } .boot-skeleton i:nth-child(4) { width: 52%; }
+#boot.failed .boot-skeleton { display: none; }
+[data-density="compact"] #main td { padding-block: 5px; }
+[data-density="compact"] #main th { padding-block: 7px; }
+[data-density="compact"] #main td .btn.sm { height: 30px; }
+
+/* ================= لمسات Apple (روح Work_1 بنغمات هذا النظام) =================
+   صفحة الصرافة مستثناة من كل ما يزيد ارتفاعها أو يؤخر خاناتها. */
+
+:root {
+    --glass: color-mix(in srgb, var(--surface) 72%, transparent);
+    --glass-bar: color-mix(in srgb, var(--bg) 70%, transparent);
+    --glass-blur: saturate(1.8) blur(20px);
+    --sh-lift: 0 18px 36px -24px rgba(27, 24, 32, 0.40);
+    --seg-on: var(--field);
+}
+[data-theme="dark"] { --sh-lift: 0 20px 40px -24px rgba(0, 0, 0, 0.9); --seg-on: var(--surface-3); }
+.topbar { background: var(--glass-bar); -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur); }
+.tabbar { background: var(--glass); -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur); }
+.modal-back { -webkit-backdrop-filter: saturate(1.4) blur(10px); backdrop-filter: saturate(1.4) blur(10px); }
+
+/* أزرار النافذة الطويلة ثابتة أسفلها */
+.modal { --pad: 26px; scroll-padding-bottom: 96px; }
+.modal > .actions:last-child { position: sticky; bottom: calc(var(--pad) * -1); z-index: 3; margin: 18px calc(var(--pad) * -1) calc(var(--pad) * -1); padding: 14px var(--pad); background: var(--surface); border-top: 1px solid var(--line); }
+
+/* عنوان كبير هادئ تحته خط شعري يبدأ بنغمة القسم */
+body:not(.s-exchange) .page-title { position: relative; padding-bottom: 16px; border-bottom: 1px solid var(--line); }
+body:not(.s-exchange) .page-title::after { content: ""; position: absolute; bottom: -1px; inset-inline-start: 0; width: 72px; height: 2px; border-radius: 2px; background: var(--accent); }
+
+/* قائمة مجمّعة: الفاصل يبدأ بعد الأيقونة */
+.lcard { position: relative; }
+.lcard + .lcard::before { content: ""; position: absolute; top: 0; inset-inline: 74px 12px; height: 1px; background: var(--line); }
+
+/* المقطع المختار: قرص مرتفع */
+.seg button.on { background: var(--seg-on); color: var(--accent-strong); box-shadow: 0 1px 2px rgba(27, 24, 32, 0.12), 0 4px 10px -6px rgba(27, 24, 32, 0.32); }
+
+.quick { transition: border-color 0.4s, transform 0.5s var(--ease), box-shadow 0.5s var(--ease); }
+@media (hover: hover) { .quick:hover { transform: translateY(-3px); box-shadow: var(--sh-lift); } }
+
+/* شاشة الدخول: حبر وضوءان خافتان */
+#loginScreen { position: relative; isolation: isolate; overflow: hidden; background: linear-gradient(165deg, #24212c 0%, #17151c 55%, #0e0d11 100%); }
+#loginScreen::before, #loginScreen::after { content: ""; position: absolute; z-index: -1; width: 60vmax; height: 60vmax; border-radius: 50%; pointer-events: none; }
+#loginScreen::before { top: -25vmax; right: -15vmax; background: radial-gradient(circle, rgba(125, 113, 190, 0.38), transparent 65%); }
+#loginScreen::after { bottom: -30vmax; left: -20vmax; background: radial-gradient(circle, rgba(196, 122, 88, 0.26), transparent 65%); }
+#loginScreen .login-shell { border-color: var(--ink-line); }
+
+/* لمعة تعبر لوحة ربح اليوم ببطء، تحت الأرقام */
+.hero::before { content: ""; position: absolute; inset: -40% auto -40% 0; width: 34%; opacity: 0; pointer-events: none; background: linear-gradient(100deg, transparent, rgba(255, 255, 255, 0.07), transparent); }
+.hero > * { position: relative; }
+
+@keyframes drift-a { to { transform: translate3d(-6vmax, 5vmax, 0) scale(1.1); } }
+@keyframes drift-b { to { transform: translate3d(7vmax, -4vmax, 0) scale(0.92); } }
+@keyframes sheen { 0%, 70% { transform: translateX(-120%) skewX(-18deg); opacity: 0; } 76% { opacity: 1; } 100% { transform: translateX(420%) skewX(-18deg); opacity: 0; } }
+@keyframes card-in { from { opacity: 0.2; translate: 0 20px; } to { opacity: 1; translate: none; } }
+@keyframes flash { 0%, 100% { opacity: 0; } 15%, 60% { opacity: 0.2; } }
+@keyframes shrink { to { transform: scaleX(0); } }
+@keyframes breathe { from { opacity: 0.5; } to { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .toast-bar { display: none; } }
+@media screen and (prefers-reduced-motion: no-preference) {
+    .btn:active, .quick:active, .top-btn:active, .icon-btn:active, .swap-btn:active, .chip:active { transform: scale(0.96); }
+    .flash::after { opacity: 0; animation: flash 2.4s var(--ease); }
+    .delta { animation: fade 0.4s var(--ease); }
+    .toast-bar { animation: shrink linear forwards; }
+    .boot-skeleton { animation: fade 0.3s 0.25s backwards; }
+    .boot-skeleton i { animation: breathe 1.1s ease-in-out infinite alternate; }
+    .board { animation: fade 0.4s var(--ease); }
+    #loginScreen::before { animation: drift-a 26s ease-in-out infinite alternate; }
+    #loginScreen::after { animation: drift-b 32s ease-in-out infinite alternate; }
+    .hero::before { animation: sheen 12s ease-in-out infinite; }
+    /* البطاقات تظهر مع التمرير وتكتمل بعد 140px فلا يبقى رقم باهتاً */
+    @supports (animation-timeline: view()) {
+        body:not(.s-exchange) #main > .card:nth-child(n + 4) { animation: card-in linear both; animation-timeline: view(); animation-range: entry 0% entry 140px; }
+    }
+}
+/* من يطلب تقليل الشفافية، أو متصفح بلا زجاج: أسطح معتمة */
+@media (prefers-reduced-transparency: reduce) { :root { --glass: var(--surface); --glass-bar: var(--bg); --glass-blur: none; } }
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) { :root { --glass: var(--surface); --glass-bar: var(--bg); } }
+
 /* ================= الاستجابة: 1280 / 1024 / 640 ================= */
 
 @media screen and (max-width: 1280px) {
@@ -939,6 +1101,20 @@ summary::-webkit-details-marker { display: none; }
     .s-exchange .ex-side { padding: 10px 12px; }
     .s-exchange .page-title { margin-bottom: 8px; gap: 4px 12px; }
     .s-exchange .page-title .page-text { flex-basis: 100%; }
+    .modal { --pad: 16px; padding: 20px var(--pad) var(--pad); }
+    .ex-pairs, .modal .keys, #main kbd { display: none; }
+    .lf-acts { grid-column: auto; }
+    /* المظهر في «المزيد» والإعدادات: مكانه هنا لزر البحث حتى يبقى العنوان في سطر */
+    #themeBtn { display: none; }
+    .ex-actions { gap: 8px; }
+    .ex-actions .btn.big { padding: 0 13px; font-size: var(--fs-md); gap: 6px; }
+    .topbar { gap: 6px; }
+    .log-quick .seg, .act-head .seg { width: 100%; }
+    .log-quick .seg button { flex: 1 0 auto; padding: 0 8px; }
+    .act-head .seg button { flex: 1; }
+    .act-head .row { width: 100%; }
+    .chip, .notes input { min-height: 44px; }
+    .board-row { grid-template-columns: 1.25fr 1fr 1fr; gap: 6px; }
     .lcard, .tabbar button { min-height: 48px; }
     .top-brand .seal { width: 34px; height: 34px; }
     .tabbar button { font-size: var(--fs-xs); }
@@ -948,7 +1124,7 @@ summary::-webkit-details-marker { display: none; }
 
 @media print {
     body { background: #fff; color: #000; }
-    #app, #boot, #loginScreen, #modalRoot, #toasts, .skip-link, .tabbar, .topbar { display: none !important; }
+    #app, #boot, #loginScreen, #modalRoot, #toasts, .skip-link, .tabbar, .topbar, #board { display: none !important; }
     .print-area { display: block; padding: 0; font-size: 12px; color: #000; }
     .print-area h1 { font-size: 18px; margin: 0 0 4px; color: #000; }
     .print-area .meta { color: #444; margin-bottom: 10px; font-size: 12px; }

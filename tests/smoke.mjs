@@ -598,7 +598,8 @@ for (const w of [320, 360]) {
 await pa.setViewportSize({ width: 390, height: 844 });
 
 /* ---------- الوضع الليلي وشاشة الكمبيوتر ---------- */
-await pa.click("#themeBtn");
+/* على الجوال زر المظهر في «المزيد» (مكانه في الأعلى للبحث) */
+await nav(pa, "more"); await pa.click('#main [data-act="theme"]');
 check("الوضع الليلي", (await pa.getAttribute("html", "data-theme")) === "dark");
 await pa.setViewportSize({ width: 1366, height: 900 });
 await nav(pa, "dashboard");
@@ -614,7 +615,7 @@ for (const sec of ["dashboard", "exchange", "rates", "cashbox", "log", "pnl", "c
 check("لا تمرير أفقي على الجوال في كل الأقسام", !wide.length, wide.join(","));
 if (process.env.SHOTS) {
     for (const theme of ["dark", "light"]) {
-    if (theme === "light") await pa.click("#themeBtn");
+    if (theme === "light") { await nav(pa, "more"); await pa.click('#main [data-act="theme"]'); }
     for (const sec of ["dashboard", "exchange", "log", "more", "close", "register", "count", "settings", "cashbox", "costs", "pnl", "withdraw"]) {
         await nav(pa, sec);
         await pa.waitForTimeout(150);

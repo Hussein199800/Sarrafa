@@ -12,7 +12,7 @@
 
 const E = window.SXEngine;
 const D = E.Decimal;
-const APP_VERSION = "1.4.0";
+const APP_VERSION = "1.5.0";
 const DB_NAME = "smart_exchange";
 const DB_VERSION = 1;
 const BACKUP_FORMAT = "smart-exchange-backup";
@@ -385,6 +385,8 @@ function commit(changes, opts) {
         records = next; S = nextSettings; ST = nextState;
         if (channel) channel.postMessage({ t: "changed" });
         fbSchedulePush();
+        markChange(prevState, nextState, changes);
+        queueAutoBackup(changes);
         return nextState;
     });
 }
@@ -412,7 +414,8 @@ function toast(html, kind, ms) {
     el.className = "toast " + (kind || "info");
     if (sticky) el.setAttribute("role", "alert");
     const icon = { ok: "circle-check", bad: "alert-circle", warn: "alert-triangle" }[kind] || "info-circle";
-    el.innerHTML = '<i class="ti ti-' + icon + ' toast-icon" aria-hidden="true"></i><div class="toast-text">' + html + '</div><button type="button" class="toast-x" aria-label="إغلاق الرسالة"><i class="ti ti-x" aria-hidden="true"></i></button>';
+    el.innerHTML = '<i class="ti ti-' + icon + ' toast-icon" aria-hidden="true"></i><div class="toast-text">' + html + '</div><button type="button" class="toast-x" aria-label="إغلاق الرسالة"><i class="ti ti-x" aria-hidden="true"></i></button>' +
+        (sticky ? "" : '<i class="toast-bar" style="animation-duration:' + (ms || 4500) + 'ms" aria-hidden="true"></i>');
     /* الرسالة نفسها لا تتكرر فوق بعضها */
     $$("#toasts .toast").forEach(function (t) { if (t.innerHTML === el.innerHTML) t.remove(); });
     el.addEventListener("click", function (e) { if (!sticky || e.target.closest(".toast-x")) el.remove(); });
@@ -472,7 +475,7 @@ function modal(html, opts) {
         /* الفعل الحساس: التركيز الأول على «إلغاء» حتى لا يُنفَّذ بضغطة Enter */
         const f = (opts.kind === "danger" && box.querySelector('[data-modal="cancel"]')) || box.querySelector("[autofocus], input, select, textarea, button.primary, button.success");
         /* لا نسحب التركيز من حقل بدأ المستخدم الكتابة فيه */
-        if (f) setTimeout(function () { if (!box.contains(document.activeElement)) f.focus(); }, 30);
+        if (f) setTimeout(function () { if (!box.contains(document.activeElement)) f.focus({ preventScroll: !!f.closest(".actions") }); }, 30); /* النافذة الطويلة تفتح من أولها */
     });
 }
 /* نوع الفعل: danger حذف أو تصفير أو سحب، edit تعديل، save حفظ واعتماد */
@@ -709,7 +712,7 @@ function render() {
     renderTop();
     const main = $("#main");
     if (!hasOpening() && ui.section !== "settings" && ui.section !== "more") { renderSetup(main); return; }
-    try { SECTIONS[ui.section](main); }
+    try { SECTIONS[ui.section](main); flashRow(); }
     catch (e) { console.error(e); main.innerHTML = '<div class="alert bad">تعذر عرض هذا القسم: ' + esc(e.message) + "</div>"; }
 }
 /* تحديث بعد تغيير من تبويب/جهاز آخر دون مسح نموذج قيد الإدخال */
@@ -764,6 +767,7 @@ function renderTop() {
     $("#moreBadge").classList.toggle("hidden", !alerts);
     $("#moreBadge").textContent = alerts ? String(alerts) : "";
     renderSyncBadge();
+    renderBoard();
     document.body.className = document.body.className.replace(/\bs-\S+/g, "").trim() + " s-" + ui.section; /* نغمة القسم */
 }
 const TAB_OF = { dashboard: "dashboard", exchange: "exchange", log: "log", cashbox: "cashbox", more: "more" };
@@ -1061,7 +1065,7 @@ function curCard(c) {
     const st = ST.curs[c.code] || { qty: E.ZERO, book: E.ZERO, nonCash: E.ZERO };
     const avg = st.qty.gt(0) ? st.book.div(st.qty) : null;
     const cash = E.cashOf(st);
-    return '<div class="kpi cur-card t-' + esc(c.code) + (cash.lt(0) ? " negative" : "") + '"><span class="code">' + esc(c.code) + '</span><div class="label">' + esc(c.name) + "</div>" +
+    return '<div class="kpi cur-card t-' + esc(c.code) + (cash.lt(0) ? " negative" : "") + '"><span class="code">' + esc(c.code) + '</span><div class="label">' + esc(c.name) + deltaTag(c.code) + "</div>" +
         '<div class="value ' + (cash.lt(0) ? "neg" : "") + '">' + fmtCur(cash, c.code) + "</div>" +
         (st.nonCash.isZero() ? "" : '<div class="sub">+ رصيد غير نقدي: ' + fmtCur(st.nonCash, c.code) + "</div>") +
         (c.code === S.base ? "" : '<div class="sub">التكلفة: ' + (avg ? esc(fmtCostRate(avg, c.code)) : "—") + "</div>") +
@@ -1069,8 +1073,8 @@ function curCard(c) {
 }
 function barChart(items, opts) {
     opts = opts || {};
-    const small = window.innerWidth <= 640, wide = opts.wide && window.innerWidth > 1024;
-    const W = small ? 340 : wide ? 1200 : 640, H = small ? 180 : wide ? 230 : 200, pad = 26, n = Math.max(items.length, 1);
+    const small = window.innerWidth <= 640;
+    const W = small ? 340 : 640, H = small ? 180 : 200, pad = 26, n = Math.max(items.length, 1);
     const series = opts.series || [{ key: "value", color: null }];
     let max = 0, min = 0;
     items.forEach(function (it) { series.forEach(function (s) { max = Math.max(max, it[s.key] || 0); min = Math.min(min, it[s.key] || 0); }); });
@@ -1144,13 +1148,14 @@ function renderDashboard(main) {
         '<div class="kpi info"><div class="label">غير محققة</div><div class="value">' + money(unreal.total, marketRate()) + '</div><div class="sub">بالسعر المرجعي، ليست ربحاً</div></div></div>' +
         '<h3 class="sec-title">اختصارات</h3><div class="quicks">' + quick("rates", "الشراء والبيع") + quick("count", "الفعلي مقابل المسجل") + quick("close", "ترحيل النتيجة") + quick("reports", "طباعة وExcel") + "</div>" +
         (last ? '<div class="card last-op"><span class="l-ic s-log"><i class="ti ti-history"></i></span><div><small>آخر عملية <span class="ltr">' + esc(last.no) + "</span> · " + esc(fmtDateTime(last.at)) + "</small><b>استلام " + fmtCur(last.inAmt, last.inCur) + " · تسليم " + fmtCur(last.outAmt, last.outCur) + "</b></div></div>" : "") +
-        '<div class="card"><h3>الأرباح اليومية (آخر 30 يوماً)</h3>' + barChart(days30, { fmt: fmtUsd, title: "الأرباح اليومية", wide: true }) + "</div>" +
+        '<div class="card" id="actCard">' + activityHTML() + "</div>" +
         '<details class="card" id="dashMore"' + (ui.dashMore ? " open" : "") + '><summary><i class="ti ti-chart-bar"></i>رسوم وإحصائيات إضافية</summary><div class="grid g2" style="margin-top:16px">' +
         '<div><h4>الأرباح الشهرية (آخر 12 شهراً)</h4>' + barChart(months, { fmt: fmtUsd, title: "الأرباح الشهرية" }) + "</div>" +
         '<div><h4>الأرباح والخسائر (آخر 14 يوماً)</h4>' + barChart(days30.slice(0, 14), { fmt: fmtUsd, title: "الأرباح والخسائر", series: [{ key: "profit", color: "var(--success)" }, { key: "loss", color: "var(--danger)" }] }) +
         '<div class="legend"><span><i style="background:var(--success)"></i>أرباح</span><span><i style="background:var(--danger)"></i>خسائر</span></div></div>' +
         '<div><h4>عدد العمليات حسب العملات</h4>' + barChart(curCounts, { title: "العمليات حسب العملات", series: [{ key: "value", color: "var(--accent)" }] }) + "</div>" +
         '<div class="kv" style="align-content:start"><div>أكثر زوج تداولاً</div><div><b class="ltr">' + esc(topPair) + "</b>" + (topN ? " (" + topN + " عملية)" : "") + "</div><div>آخر تحديث</div><div>" + esc(fmtDateTime(lastUpdate)) + "</div></div></div></details>";
+    bindActivity($("#actCard"));
     $("#dashMore").addEventListener("toggle", function (e) { ui.dashMore = e.target.open; });
     main.onclick = function (e) { const b = e.target.closest("[data-go]"); if (b) go(b.dataset.go); };
 }
@@ -1201,10 +1206,11 @@ function renderMore(main) {
         { sec: "pcount", title: "جرد الأرباح", sub: "الافتتاحي والنهائي بأسعار تحددها يدوياً · مستقل عن الحسابات", icon: "report-money" },
         { sec: "reports", title: "التقارير", sub: Object.keys(REPORTS).length + " تقريراً · طباعة و PDF و Excel", icon: "report-analytics" },
         { sec: "settings", title: "الإعدادات", sub: "العملات والمستخدمون والنسخ الاحتياطي", icon: "settings" },
+        { act: "board", title: "لوحة أسعار للزبائن", sub: "شاشة كاملة للشراء والبيع · مشاركة كصورة", icon: "device-tv" },
         { act: "sync", title: "المزامنة بين الأجهزة", sub: syncSub, icon: "cloud", badge: syncMeta.enabled && fb.error ? "!" : "" },
         { act: "theme", title: dark ? "الوضع النهاري" : "الوضع الليلي", sub: dark ? "التبديل إلى الألوان الفاتحة" : "التبديل إلى الألوان الداكنة", icon: dark ? "sun" : "moon" }
-    ].filter(function (it) { return hasOpen || it.sec === "settings" || it.act; });
-    const groups = [["العمل اليومي", ["rates", "close", "count", "pcount"]], ["الأرباح والتكلفة", ["pnl", "costs", "register", "withdraw", "reports"]], ["النظام", ["settings", "sync", "theme"]]];
+    ].filter(function (it) { return hasOpen || it.sec === "settings" || (it.act && it.act !== "board"); });
+    const groups = [["العمل اليومي", ["rates", "board", "close", "count", "pcount"]], ["الأرباح والتكلفة", ["pnl", "costs", "register", "withdraw", "reports"]], ["النظام", ["settings", "sync", "theme"]]];
     main.innerHTML = '<section class="dev-card">' +
         '<div class="dev-av"><i class="ti ti-user-shield"></i></div>' +
         "<div class=\"dev-txt\"><small>" + esc(ROLES[me.role] || me.role) + " · مسجّل الدخول</small><b>" + esc(me.name || me.username) + '</b><span class="ltr">' + esc(me.username) + "</span></div>" +
@@ -1222,6 +1228,7 @@ function renderMore(main) {
         if (!b) return;
         if (b.dataset.act === "theme") { toggleTheme(); renderMore(main); }
         if (b.dataset.act === "pw") changePassword(me.id);
+        if (b.dataset.act === "board") openBoard();
         if (b.dataset.act === "sync") { go("settings"); setTimeout(function () { const el = $("#syncCard"); if (el) el.scrollIntoView({ block: "start" }); }, 60); }
         if (b.dataset.act === "logout") { if (await confirmBox("تسجيل الخروج", "هل تريد تسجيل الخروج من هذا الجهاز؟ تبقى البيانات محفوظة.", "تسجيل الخروج", "edit", "logout")) logout(); }
     };
@@ -1298,7 +1305,7 @@ function renderRates(main) {
     const draft = clone(S.rates), base = clone(S.rates);
     const editable = can("rates");
     const refs = ST.refs;
-    main.innerHTML = pageHead("أسعار الشراء والبيع", "تُستدعى تلقائياً عند اختيار العملات، ويمكن تعديل السعر داخل العملية دون تغيير السعر الافتراضي. العمليات المحفوظة تحتفظ بسعرها الفعلي.") +
+    main.innerHTML = pageHead("أسعار الشراء والبيع", "تُستدعى تلقائياً عند اختيار العملات، ويمكن تعديل السعر داخل العملية دون تغيير السعر الافتراضي. العمليات المحفوظة تحتفظ بسعرها الفعلي.", '<button type="button" class="btn" data-act="board"><i class="ti ti-device-tv" aria-hidden="true"></i>لوحة للزبائن</button>') +
         '<div id="ratesIssues"></div><div class="card">' + ratesTable(uiPairs(S), draft, S, editable) +
         '<p class="muted small">الاتجاه: «1 أساس = س مقابل». إذا استلم الصراف العملة الأساس فهو يشتريها بسعر الشراء، وإذا سلّمها فهو يبيعها بسعر البيع.</p>' +
         (editable ? '<div class="row"><button class="btn success big" data-act="save-rates"><i class="ti ti-device-floppy" aria-hidden="true"></i>حفظ الأسعار</button><span class="muted small" id="ratesMsg"></span></div>' : '<div class="alert info">عرض فقط — تعديل الأسعار للمدير.</div>') + "</div>" +
@@ -1308,12 +1315,17 @@ function renderRates(main) {
             const r = refs[c.code];
             const src = c.code === S.base ? "عملة القياس" : (E.parse((S.refOverride || {})[c.code]) ? "محدد يدوياً" : "منتصف الشراء والبيع");
             return "<tr><td>" + esc(c.name) + '</td><td class="num">' + (r ? fmtTrim(r, 6) : '<span class="neg">غير متوفر</span>') + "</td><td>" + src + "</td></tr>";
-        }).join("") + "</tbody></table></div></div>";
+        }).join("") + "</tbody></table></div></div>" + priceLogCard();
+    const bindLog = function () { $("#plBox").addEventListener("toggle", function (e) { ui.plOpen = e.target.open; }); };
+    bindLog();
     bindRateInputs(main, draft);
     const saved = E.checkRates(uiS(S), S.rates, null);
     if (saved.warnings.length || saved.errors.length) $("#ratesIssues").innerHTML = '<div class="alert warn"><b>الأسعار المحفوظة تحتاج مراجعة:</b>' + (saved.errors.length ? " الشراء ليس أقل من البيع في " + saved.errors.map(function (x) { return esc(x.pair); }).join("، ") + "." : "") + rateIssuesHTML(saved.warnings, S) + "</div>";
     main.onclick = async function (e) {
+        const pl = e.target.closest("[data-pl]");
+        if (pl) { ui.plPair = pl.dataset.pl; ui.plOpen = true; $("#plBox").outerHTML = priceLogCard(); bindLog(); $('[data-pl="' + ui.plPair + '"]').focus(); return; }
         const b = e.target.closest("[data-act]");
+        if (b && b.dataset.act === "board") { openBoard(); return; }
         if (!b || b.dataset.act !== "save-rates") return;
         const err = validateRates(S, draft, true);
         if (err) { toast(err, "bad"); return; }
@@ -1321,7 +1333,7 @@ function renderRates(main) {
         if (!changes.length) { toast("لا تغييرات للحفظ", "info"); return; }
         if (!(await confirmRates(S, draft, S.rates))) return;
         b.disabled = true;
-        try { await commit(function () { return rateRecords(changedRates(draft, base, S.rates), S); }, { validate: false }); toast("تم حفظ الأسعار (" + changes.length + " زوج)", "ok"); render(); }
+        try { await commit(function (latest) { const ch = rateRecords(changedRates(draft, base, S.rates), S); return ch.concat(priceLogOf(ch, latest)); }, { validate: false }); toast("تم حفظ الأسعار (" + changes.length + " زوج)", "ok"); render(); }
         catch (er) { toast(failText(er), "bad"); b.disabled = false; }
     };
 }
@@ -1396,13 +1408,18 @@ function renderExchange(main) {
     const no = editing ? orig.no : nextNo("", "exchange");
     const day = editing ? orig.day : openDay();
     const chips = '<div class="meta-chips"><span><i class="ti ti-hash"></i><b class="ltr">' + esc(no) + '</b></span><span><i class="ti ti-calendar"></i><b class="num">' + esc(fmtDay(day)) + '</b></span><span><i class="ti ti-clock"></i><b class="num" id="exClock">' + esc(editing ? fmtTime(orig.at) : fmtTime(nowISO())) + "</b></span></div>";
-    main.innerHTML = pageHead(editing ? "تعديل العملية " + orig.no : "عملية صرافة جديدة", "", chips) +
+    /* أزواج سريعة في الترويسة على الشاشات الواسعة فقط: لا تزيد ارتفاع الصفحة */
+    const quickPairs = '<div class="seg ex-pairs" role="group" aria-label="زوج العملات">' + uiPairs(S).slice(0, 9).map(function (x, i) {
+        const on = x.key === p.key;
+        return '<button type="button" data-pair="' + esc(x.key) + '" aria-pressed="' + on + '" class="' + (on ? "on" : "") + '"><span class="ltr">' + esc(x.key) + "</span> <kbd>Alt " + (i + 1) + "</kbd></button>";
+    }).join("") + "</div>";
+    main.innerHTML = pageHead(editing ? "تعديل العملية " + orig.no : "عملية صرافة جديدة", "", quickPairs + chips) +
         (editing ? '<div class="alert warn">أنت تعدّل عملية محفوظة. ستُحفظ نسختها السابقة في سجل التدقيق ويعاد احتساب الأرصدة والأرباح اللاحقة. <button class="btn sm" data-act="cancel-edit">إلغاء التعديل</button></div>' : "") +
         (!can("exchange") ? '<div class="alert info">حسابك للعرض فقط.</div>' : "") +
         '<div class="ex-layout"><div class="card ex-card">' +
         '<div class="ex-flow"><div class="ex-side in t-' + esc(f.inCur) + '"><label class="field"><span><i class="ti ti-arrow-down-left"></i>يستلم الصراف</span><select id="exInCur">' + curOptions(f.inCur, "in") + "</select></label>" +
         '<label class="amt"><span class="sr-only">المبلغ المستلم</span><input id="exInAmt" class="num-in big-in" inputmode="decimal" autocomplete="off" value="' + esc(f.inAmt) + '" placeholder="0"><b>' + esc(sym(f.inCur)) + "</b></label></div>" +
-        '<button class="swap-btn" data-act="swap" title="تبديل الاتجاه" aria-label="تبديل الاتجاه"><i class="ti ti-arrows-exchange"></i></button>' +
+        '<button class="swap-btn" data-act="swap" title="تبديل الاتجاه (Alt+S)" aria-label="تبديل الاتجاه" aria-keyshortcuts="Alt+S"><i class="ti ti-arrows-exchange"></i></button>' +
         '<div class="ex-side out t-' + esc(f.outCur) + '"><label class="field"><span><i class="ti ti-arrow-up-right"></i>يسلّم الصراف</span><select id="exOutCur">' + curOptions(f.outCur) + "</select></label>" +
         '<label class="amt"><span class="sr-only">المبلغ الناتج</span><input id="exOutAmt" class="num-in big-in" inputmode="decimal" autocomplete="off" value="' + esc(f.outAmt) + '" placeholder="0"><b>' + esc(sym(f.outCur)) + "</b></label></div></div>" +
         '<label class="field rate-field"><span>سعر الصرف <span class="hint-in">(كم ' + esc(sym(p.quote)) + " لكل 1\u00a0" + esc(sym(p.base)) + ')</span></span><input id="exRate" class="num-in big-in" inputmode="decimal" autocomplete="off" value="' + esc(f.rate) + '"></label>' +
@@ -1410,11 +1427,11 @@ function renderExchange(main) {
         /* زر الحفظ مباشرة بعد الربح المتوقع؛ والخيارات النادرة تحته حتى لا تدفعه خارج الشاشة */
         '<p class="error-text" id="exErr" role="alert"></p>' +
         '<div class="row ex-actions"><button class="btn success big" data-act="save"' + (can("exchange") ? "" : " disabled") + '><i class="ti ti-device-floppy" aria-hidden="true"></i>' + (editing ? "حفظ التعديل" : "حفظ العملية") + '</button>' +
-        '<button class="btn big" data-act="reset"><i class="ti ti-eraser" aria-hidden="true"></i>مسح الخانات</button><span class="muted small wide-text">آخر حقل تعدّله (السعر أو المبلغ الناتج) هو أساس الحساب.</span></div>' +
+        '<button class="btn big" data-act="reset"><i class="ti ti-eraser" aria-hidden="true"></i>مسح الخانات</button>' + (!editing && lastExchange() ? '<button type="button" class="btn big" data-act="repeat" title="عملتا آخر عملية واتجاهها، دون مبلغها" aria-keyshortcuts="Alt+R"><i class="ti ti-repeat" aria-hidden="true"></i>مثل الأخيرة <kbd>Alt R</kbd></button>' : "") + "</div>" +
         '<details class="fold" id="exMore"' + (ui.exMore || f.costMethod === "manual" || f.note ? " open" : "") + '><summary>خيارات إضافية <small>التكلفة اليدوية والملاحظات</small></summary><div class="grid g2" style="margin-top:12px">' +
         '<div class="field"><span>طريقة حساب التكلفة</span><div class="seg" id="exCost"><button data-cm="avg" class="' + (f.costMethod !== "manual" ? "on" : "") + '">المتوسط المرجح</button><button data-cm="manual" class="' + (f.costMethod === "manual" ? "on" : "") + '"' + (f.outCur === S.base ? " disabled" : "") + '>تكلفة يدوية</button></div></div>' +
         '<label class="field' + (f.costMethod === "manual" && f.outCur !== S.base ? "" : " hidden") + '" id="exManualWrap"><span>سعر التكلفة اليدوي (' + esc(f.outCur !== S.base ? costOrient(f.outCur).label : "") + ')</span><input id="exManual" class="num-in" inputmode="decimal" value="' + esc(f.manualRate) + '"><span class="hint">يُوثَّق الفرق عن المتوسط كتسوية تقييم منفصلة.</span></label></div>' +
-        '<label class="field" style="margin-top:12px"><span>ملاحظات</span><input id="exNote" value="' + esc(f.note) + '" maxlength="300"></label></details></div>' +
+        '<label class="field" style="margin-top:12px"><span>ملاحظات</span><input id="exNote" value="' + esc(f.note) + '" maxlength="300"></label><p class="muted small" style="margin-top:10px">آخر حقل تعدّله (السعر أو المبلغ الناتج) هو أساس الحساب.</p></details></div>' +
         '<div class="card preview" id="exSide"></div></div>';
 
     $("#exMore").addEventListener("toggle", function (e) { ui.exMore = e.target.open; });
@@ -1457,18 +1474,16 @@ function renderExchange(main) {
         el.addEventListener("keydown", function (e) { if (e.key === "Enter") { e.preventDefault(); exSave(); } });
     });
     main.onclick = function (e) {
+        const pr = e.target.closest("[data-pair]");
+        if (pr) { const p2 = pr.dataset.pair.split("/"); exSetPair(p2[0], p2[1], true); return; }
         const cm = e.target.closest("[data-cm]");
         if (cm && !cm.disabled) { f.costMethod = cm.dataset.cm; renderExchange(main); return; }
         const b = e.target.closest("[data-act]");
         if (!b) return;
         if (b.dataset.act === "swap") {
-            const t = f.inCur; f.inCur = f.outCur; f.outCur = t;
-            const r = E.defaultRate(S, f.inCur, f.outCur);
-            f.rate = r ? r.toFixed() : ""; f.basis = "rate";
-            if (f.outCur === S.base) f.costMethod = "avg";
-            const o = E.computeOut(S, f.inCur, f.outCur, f.inAmt, f.rate);
-            f.outAmt = o ? E.roundAmount(S, f.outCur, o).toFixed() : "";
-            renderExchange(main);
+            exSetPair(f.outCur, f.inCur, false);
+        } else if (b.dataset.act === "repeat") {
+            exRepeatLast();
         } else if (b.dataset.act === "reset") {
             /* لا يمس الأرصدة ولا العمليات السابقة */
             ui.ex = newExForm();
@@ -1517,8 +1532,8 @@ function renderExSide(r) {
     box.innerHTML = "<h3>المعاينة الفورية</h3>" +
         '<div class="profit-box ' + (prof ? cls(prof) : "") + '"><div class="muted small">الربح أو الخسارة المتوقعة</div><div class="big">' + (prof ? money(prof, r.sypRate) : "—") + "</div></div>" +
         "<dl>" +
-        "<dt>رصيد " + esc(curName(f.outCur)) + " المتاح</dt><dd class=\"" + (r.overdraw ? "neg" : "") + '">' + fmt(r.available, E.decimalsOf(S, f.outCur)) + " " + esc(sym(f.outCur)) + "</dd>" +
-        "<dt>رصيد " + esc(curName(f.inCur)) + " الحالي</dt><dd>" + fmt(E.cashOf(ST.curs[f.inCur]), E.decimalsOf(S, f.inCur)) + " " + esc(sym(f.inCur)) + "</dd>" +
+        "<dt>رصيد " + esc(curName(f.outCur)) + " المتاح" + deltaTag(f.outCur) + "</dt><dd class=\"" + (r.overdraw ? "neg" : "") + '">' + fmt(r.available, E.decimalsOf(S, f.outCur)) + " " + esc(sym(f.outCur)) + "</dd>" +
+        "<dt>رصيد " + esc(curName(f.inCur)) + " الحالي" + deltaTag(f.inCur) + "</dt><dd>" + fmt(E.cashOf(ST.curs[f.inCur]), E.decimalsOf(S, f.inCur)) + " " + esc(sym(f.inCur)) + "</dd>" +
         "<dt>متوسط تكلفة " + esc(curName(f.outCur)) + "</dt><dd>" + esc(fmtCostRate(r.unit, f.outCur)) + "</dd>" +
         (r.ok ? "<dt>سعر التكلفة المستخدم</dt><dd>" + esc(r.manualUnit ? fmtCostRate(r.manualUnit, f.outCur) + " (يدوي)" : fmtCostRate(r.unit, f.outCur)) + "</dd>" +
             "<dt>التكلفة الدفترية للمسلَّم</dt><dd>" + money(r.bookCost, r.sypRate, { noColor: true }) + "</dd>" +
@@ -1587,7 +1602,8 @@ async function exSave() {
             }
         });
         const res = nextState.results[rec.id];
-        toast("تم حفظ العملية <b>" + esc(rec.no) + "</b> — " + (res ? money(res.profit, res.sypRate) : ""), "ok");
+        toast("تم حفظ العملية <b class=\"ltr\">" + esc(rec.no) + "</b>: استلام <b>" + fmtCur(rec.inAmt, rec.inCur) + "</b> · تسليم <b>" + fmtCur(rec.outAmt, rec.outCur) + "</b>" + (res ? "<br>" + (res.profit.lt(0) ? "الخسارة " : "الربح ") + money(res.profit, res.sypRate) : ""), "ok", 6000);
+        buzz();
         if (editing) {
             const stale = staleCloses();
             if (stale.length) toast("تأثرت أيام مقفلة لاحقة وتحتاج إعادة اعتماد: " + stale.map(fmtDay).join("، "), "warn", 8000);
@@ -1652,7 +1668,7 @@ function renderCashbox(main) {
             const own = rec && rec.type === "cash" && /^cash-/.test(m.kind);
             const canDel = allowed && own && !isClosed(rec.day);
             const canCost = allowed && own && ((rec.kind || "add") === "add" || (rec.kind === "replace" && m.delta.gt(0)));
-            return "<tr><td>" + fmtDay(m.day) + '</td><td class="num">' + esc(fmtTime(m.at)) + "</td><td>" + esc(m.cur) + '</td><td class="num">' + fmt(m.before, E.decimalsOf(S, m.cur)) +
+            return '<tr data-rec="' + esc(m.id) + '"><td>' + fmtDay(m.day) + '</td><td class="num">' + esc(fmtTime(m.at)) + "</td><td>" + esc(m.cur) + '</td><td class="num">' + fmt(m.before, E.decimalsOf(S, m.cur)) +
                 '</td><td class="num ' + cls(m.delta) + '">' + (m.delta.gt(0) ? "+" : "") + fmt(m.delta, E.decimalsOf(S, m.cur)) + '</td><td class="num">' + fmt(m.after, E.decimalsOf(S, m.cur)) +
                 "</td><td>" + esc(MOVE_NAMES[m.kind] || m.kind) + (m.nonCashDelta.isZero() ? "" : "<br><b class=\"num\">" + fmtCur(m.nonCashDelta, m.cur) + "</b>") + (/costadj|cost-adjust/.test(m.kind) ? "<br><b class=\"num\">" + fmtUSD(m.bookDelta) + "</b>" : "") + '</td><td class="wrap">' + esc(m.reason) + '</td><td class="ltr">' + esc(m.no || "") + "</td><td>" +
                 (canCost ? '<button class="btn sm act-edit" data-cost="cash:' + esc(m.id) + '"><i class="ti ti-edit" aria-hidden="true"></i>تعديل التكلفة</button>' : "") +
@@ -2043,7 +2059,13 @@ async function deleteRecordFlow(id) {
 function filteredOps() {
     const f = ui.logFilter;
     let list = byType("exchange", !!f.deleted).sort(E.sortLedger).reverse();
-    if (f.no) list = list.filter(function (r) { return (r.no || "").toLowerCase().indexOf(f.no.toLowerCase()) >= 0; });
+    if (f.no) list = list.filter(function (r) { return fold(r.no).indexOf(fold(f.no)) >= 0; });
+    if (f.by) list = list.filter(function (r) { return r.createdBy === f.by; });
+    /* مدى المبلغ: على طرف العملة المختارة، وإلا على أي طرف من العملية */
+    const min = f.min ? E.parse(f.min) : null, max = f.max ? E.parse(f.max) : null;
+    if (min || max) list = list.filter(function (r) {
+        return [[r.inCur, r.inAmt], [r.outCur, r.outAmt]].some(function (x) { return (!f.cur || x[0] === f.cur) && (!min || E.dec(x[1]).gte(min)) && (!max || E.dec(x[1]).lte(max)); });
+    });
     if (f.from) list = list.filter(function (r) { return r.day >= f.from; });
     if (f.to) list = list.filter(function (r) { return r.day <= f.to; });
     if (f.cur) list = list.filter(function (r) { return r.inCur === f.cur || r.outCur === f.cur; });
@@ -2052,6 +2074,26 @@ function filteredOps() {
     if (f.result === "loss") list = list.filter(function (r) { const x = ST.results[r.id]; return x && x.profit.lt(0); });
     return list;
 }
+const LOG_PERIODS = { today: "اليوم", yesterday: "أمس", week: "آخر 7 أيام", month: "هذا الشهر" };
+function logPeriod(k) {
+    if (k === "yesterday") { const d = E.addDays(openDay(), -1); return { from: d, to: d }; }
+    const r = periodRange(k); return { from: r.from, to: r.to };
+}
+/* كل شرط مطبَّق شريحة تُزال وحدها */
+function logChips(f) {
+    const out = [], add = function (keys, text) { out.push('<button type="button" class="chip" data-unset="' + keys + '" aria-label="إزالة الشرط: ' + esc(text) + '">' + esc(text) + '<i class="ti ti-x" aria-hidden="true"></i></button>'); };
+    if (f.no) add("no", "رقم " + f.no);
+    if (f.period) add("period,from,to", LOG_PERIODS[f.period]);
+    else { if (f.from) add("from", "من " + fmtDay(f.from)); if (f.to) add("to", "إلى " + fmtDay(f.to)); }
+    if (f.cur) add("cur", curName(f.cur));
+    if (f.pair) add("pair", f.pair);
+    if (f.min) add("min", "المبلغ من " + f.min);
+    if (f.max) add("max", "المبلغ إلى " + f.max);
+    if (f.by) add("by", "المستخدم " + f.by);
+    if (f.result) add("result", f.result === "profit" ? "الرابحة" : "الخاسرة");
+    if (f.deleted) add("deleted", "مع المحذوفة");
+    return out.length ? '<div class="chips">' + out.join("") + (out.length > 1 ? '<button type="button" class="btn sm" data-act="clear"><i class="ti ti-eraser" aria-hidden="true"></i>إزالة الكل</button>' : "") + "</div>" : "";
+}
 function renderLog(main) {
     const f = ui.logFilter;
     const list = filteredOps();
@@ -2059,22 +2101,26 @@ function renderLog(main) {
     let total = E.ZERO, totalSyp = E.ZERO;
     list.forEach(function (r) { const x = ST.results[r.id]; if (x && !r.deleted) { total = total.plus(x.profit); totalSyp = totalSyp.plus(x.profitDisplay || E.ZERO); } });
     main.innerHTML = pageHead("سجل العمليات", list.length + " عملية — صافي النتيجة: " + moneyBoth(total, totalSyp)) +
-        '<details class="card" id="lfBox"' + (window.innerWidth > 860 || Object.keys(f).some(function (k) { return f[k] && k !== "limit"; }) ? " open" : "") + '><summary>البحث والتصفية</summary><div class="grid g4" style="margin-top:10px">' +
+        '<div class="row log-quick"><div class="seg" role="group" aria-label="الفترة">' + [["", "الكل"]].concat(Object.keys(LOG_PERIODS).map(function (k) { return [k, LOG_PERIODS[k]]; })).map(function (p) { const on = p[0] ? f.period === p[0] : !f.period && !f.from && !f.to; return '<button type="button" data-period="' + p[0] + '" aria-pressed="' + on + '" class="' + (on ? "on" : "") + '">' + p[1] + "</button>"; }).join("") + "</div>" + logChips(f) + "</div>" +
+        '<details class="card" id="lfBox"' + (ui.logOpen !== undefined ? (ui.logOpen ? " open" : "") : window.innerWidth > 860 || Object.keys(f).some(function (k) { return f[k] && k !== "limit" && k !== "period"; }) ? " open" : "") + '><summary>البحث والتصفية</summary><div class="grid g4" style="margin-top:10px">' +
         '<label class="field"><span>رقم العملية</span><input id="lfNo" value="' + esc(f.no || "") + '"></label>' +
         '<label class="field"><span>من تاريخ</span><input id="lfFrom" type="date" value="' + esc(f.from || "") + '"></label>' +
         '<label class="field"><span>إلى تاريخ</span><input id="lfTo" type="date" value="' + esc(f.to || "") + '"></label>' +
         '<label class="field"><span>العملة</span><select id="lfCur"><option value="">الكل</option>' + curOptions(f.cur, false) + "</select></label>" +
         '<label class="field"><span>زوج العملات</span><select id="lfPair"><option value="">الكل</option>' + uiPairs(S).map(function (p) { return '<option' + (f.pair === p.key ? " selected" : "") + ">" + esc(p.key) + "</option>"; }).join("") + "</select></label>" +
         '<label class="field"><span>النتيجة</span><select id="lfRes"><option value="">الكل</option><option value="profit"' + (f.result === "profit" ? " selected" : "") + '>الرابحة</option><option value="loss"' + (f.result === "loss" ? " selected" : "") + ">الخاسرة</option></select></label>" +
+        '<label class="field"><span>المبلغ من</span><input id="lfMin" class="num-in" inputmode="decimal" value="' + esc(f.min || "") + '"></label>' +
+        '<label class="field"><span>المبلغ إلى</span><input id="lfMax" class="num-in" inputmode="decimal" value="' + esc(f.max || "") + '"></label>' +
+        '<label class="field"><span>المستخدم</span><select id="lfBy"><option value="">الكل</option>' + Array.from(new Set(byType("exchange", true).map(function (r) { return r.createdBy; }).filter(Boolean).concat(f.by || []))).sort().map(function (u) { return "<option" + (f.by === u ? " selected" : "") + ">" + esc(u) + "</option>"; }).join("") + "</select></label>" +
         '<label class="check" style="align-self:end;min-height:44px"><input type="checkbox" id="lfDel"' + (f.deleted ? " checked" : "") + "> إظهار المحذوفة</label>" +
-        '<div class="row" style="align-self:end"><button class="btn" data-act="clear"><i class="ti ti-eraser" aria-hidden="true"></i>مسح التصفية</button><button class="btn act-xlsx" data-act="xlsx"><i class="ti ti-table" aria-hidden="true"></i>Excel</button><button class="btn act-print" data-act="print"><i class="ti ti-printer" aria-hidden="true"></i>طباعة</button></div></div></details>' +
+        '<div class="row lf-acts"><button class="btn" data-act="clear"><i class="ti ti-eraser" aria-hidden="true"></i>مسح التصفية</button><button class="btn act-xlsx" data-act="xlsx"><i class="ti ti-table" aria-hidden="true"></i>Excel</button><button class="btn act-print" data-act="print"><i class="ti ti-printer" aria-hidden="true"></i>طباعة</button></div></div></details>' +
         '<div class="table-wrap"><table class="log-table"><thead><tr><th>رقم</th><th>التاريخ</th><th>المبلغ المستلم</th><th>المبلغ المسلّم</th><th>سعر الصرف</th><th>سعر التكلفة</th><th>الربح/الخسارة</th><th>ملاحظات</th><th></th></tr></thead><tbody>' +
         (list.length ? list.slice(0, limit).map(function (r) {
             const x = ST.results[r.id];
             const locked = isClosed(r.day);
             const unitOut = x ? (x.manualUnitCost || x.unitCostOut) : null;
             const amt = function (v, code) { return '<b class="num">' + fmt(v, E.decimalsOf(S, code)) + '</b> <small class="muted">' + esc(sym(code)) + "</small>"; };
-            return '<tr class="' + (r.deleted ? "deleted" : "") + '"><td class="ltr"><b>' + esc(r.no) + "</b></td><td>" + fmtDay(r.day) + ' <small class="num muted">' + esc(fmtTime(r.at)) +
+            return '<tr data-rec="' + esc(r.id) + '" class="' + (r.deleted ? "deleted" : "") + '"><td class="ltr"><b>' + esc(r.no) + "</b></td><td>" + fmtDay(r.day) + ' <small class="num muted">' + esc(fmtTime(r.at)) +
                 "</small></td><td>" + amt(r.inAmt, r.inCur) + "</td><td>" + amt(r.outAmt, r.outCur) + '</td><td class="num">' + fmtTrim(r.rate, 6) +
                 '</td><td class="small">' + (unitOut ? esc(fmtCostRate(unitOut, r.outCur)) + (r.costMethod === "manual" ? " (يدوي)" : "") : "—") +
                 "</td><td>" + (x ? money(x.profit, x.sypRate || null) : "—") +
@@ -2089,6 +2135,17 @@ function renderLog(main) {
     const bindF = function (id, key, ev) {
         $(id).addEventListener(ev || "change", function (e) { f[key] = e.target.type === "checkbox" ? e.target.checked : e.target.value; f.limit = 300; renderLog(main); });
     };
+    ["#lfFrom", "#lfTo"].forEach(function (q) { $(q).addEventListener("change", function () { f.period = ""; }); });
+    ["min", "max"].forEach(function (k) {
+        const el = $(k === "min" ? "#lfMin" : "#lfMax");
+        el.addEventListener("change", function () {
+            const v = el.value.trim(), n = E.parse(v);
+            if (v && !n) { el.classList.add("invalid"); toast("مبلغ غير مفهوم: " + esc(v) + ". اكتب رقماً مثل 1500.", "bad"); return; }
+            f[k] = n ? fmtTrim(n) : ""; f.limit = 300; renderLog(main);
+        });
+    });
+    $("#lfBox summary").addEventListener("click", function () { ui.logOpen = !$("#lfBox").open; }); /* ضغطة المستخدم فقط، لا الفتح الأولي */
+    bindF("#lfBy", "by");
     bindF("#lfFrom", "from"); bindF("#lfTo", "to"); bindF("#lfCur", "cur"); bindF("#lfPair", "pair"); bindF("#lfRes", "result"); bindF("#lfDel", "deleted");
     $("#lfNo").addEventListener("change", function (e) { f.no = e.target.value.trim(); renderLog(main); });
     main.onclick = function (e) {
@@ -2098,6 +2155,10 @@ function renderLog(main) {
         if (del) { deleteRecordFlow(del.dataset.del); return; }
         const h = e.target.closest("[data-hist]");
         if (h) { showAuditFor(h.dataset.hist); return; }
+        const pd = e.target.closest("[data-period]");
+        if (pd) { const k = pd.dataset.period; f.period = k; f.from = ""; f.to = ""; if (k) Object.assign(f, logPeriod(k)); f.limit = 300; renderLog(main); $('[data-period="' + k + '"]', main).focus(); return; }
+        const un = e.target.closest("[data-unset]");
+        if (un) { un.dataset.unset.split(",").forEach(function (k) { f[k] = ""; }); f.limit = 300; renderLog(main); return; }
         const b = e.target.closest("[data-act]");
         if (!b) return;
         if (b.dataset.act === "clear") { ui.logFilter = {}; renderLog(main); }
@@ -2497,6 +2558,7 @@ function renderCount(main) {
             return "<tr><td><b>" + esc(c.name) + '</b></td><td class="num">' + fmtCur(E.cashOf(ST.curs[c.code]), c.code) + '</td><td><input class="num-in" inputmode="decimal" data-actual="' + c.code + '" aria-label="الرصيد الفعلي — ' + esc(c.name) + '" value="' + esc(dr[c.code] || "") + '" style="min-width:140px"></td>' +
                 '<td class="num" data-diff="' + c.code + '"></td><td data-st="' + c.code + '"></td><td class="num" data-usd="' + c.code + '"></td></tr>';
         }).join("") + "</tbody></table></div>" +
+        '<div class="reveals">' + notesPanel() + "</div>" +
         '<div id="countSum" style="margin-top:12px"></div>' +
         '<label class="field" style="margin-top:10px"><span>سبب التسوية / ملاحظات</span><input id="countReason" maxlength="300"></label>' +
         '<p class="error-text" id="countErr"></p>' +
@@ -2508,8 +2570,8 @@ function renderCount(main) {
             const linked = k.settledBy ? records.get(k.settledBy) : null;
             const st = k.settled ? '<span class="badge ok">مسوّى</span>' : (linked ? '<span class="badge info">سُوّي لاحقاً (' + esc(linked.no) + ")</span>" : '<span class="badge">محفوظ دون تسوية</span>');
             const anyDiff = (k.lines || []).some(function (l) { return !E.dec(l.diff).isZero(); });
-            return '<tr><td class="ltr">' + esc(k.no) + "</td><td>" + fmtDay(k.day) + '</td><td class="num">' + esc(fmtTime(k.at)) + "</td><td>" + (k.lines || []).map(function (l) { return esc(l.cur); }).join("، ") + '</td><td class="wrap small">' +
-                (k.lines || []).map(function (l) { return esc(l.cur) + ": " + fmt(l.recorded, E.decimalsOf(S, l.cur)) + " ← " + fmt(l.actual, E.decimalsOf(S, l.cur)) + ' (<span class="' + cls(l.diff) + '">' + fmt(l.diff, E.decimalsOf(S, l.cur)) + "</span>)" + countDriftText(k, l); }).join("<br>") +
+            return '<tr data-rec="' + esc(k.id) + '"><td class="ltr">' + esc(k.no) + "</td><td>" + fmtDay(k.day) + '</td><td class="num">' + esc(fmtTime(k.at)) + "</td><td>" + (k.lines || []).map(function (l) { return esc(l.cur); }).join("، ") + '</td><td class="wrap small">' +
+                (k.lines || []).map(function (l) { return esc(l.cur) + ": " + fmt(l.recorded, E.decimalsOf(S, l.cur)) + " ← " + fmt(l.actual, E.decimalsOf(S, l.cur)) + ' (<span class="' + cls(l.diff) + '">' + fmt(l.diff, E.decimalsOf(S, l.cur)) + "</span>)" + countDriftText(k, l) + (l.notes ? '<br><small class="muted">' + Object.keys(l.notes).sort(function (a, b) { return b - a; }).map(function (n) { return '<span class="num">' + esc(l.notes[n]) + "×" + fmtTrim(n) + "</span>"; }).join("، ") + "</small>" : ""); }).join("<br>") +
                 "</td><td>" + (anyDiff ? '<span class="badge warn">فيه فروقات</span>' : '<span class="badge ok">مطابق</span>') + "</td><td>" + st + '</td><td class="wrap">' + esc(k.reason || "") + "</td><td>" +
                 (!k.settled && !k.settledBy && anyDiff && can("settle") ? '<button class="btn sm act-edit" data-settle="' + esc(k.id) + '"><i class="ti ti-scale" aria-hidden="true"></i>تسوية الآن</button>' : "") + "</td></tr>";
         }).join("") : '<tr><td colspan="9" class="empty">لا توجد عمليات جرد</td></tr>') + "</tbody></table></div></div>";
@@ -2544,6 +2606,20 @@ function renderCount(main) {
             "</div><div>عملات فيها زيادة</div><div class=\"info-c\">" + (groups.over.join("، ") || "—") + "</div><div>إجمالي فروقات الجرد</div><div>" + money(totalUsd, marketRate()) + (missingRef ? ' <span class="warn-c small">(بعض العملات بلا سعر مرجعي)</span>' : "") + "</div></div>";
     }
     $$("[data-actual]", main).forEach(function (el) { el.addEventListener("input", function () { dr[el.dataset.actual] = el.value; update(); }); });
+    bindReveals(main);
+    function noteSum(code) { const t = notesTotal(code), el = $('[data-notesum="' + code + '"]', main); if (el) el.innerHTML = t === "bad" ? '<span class="neg">عدد غير صحيح</span>' : t ? fmtCur(t, code) : "—"; return t; }
+    curs(S).forEach(function (c) { noteSum(c.code); });
+    $$("[data-note]", main).forEach(function (el) {
+        el.addEventListener("input", function () {
+            const p = el.dataset.note.split("|"), m = ui.countNotes[p[0]] || (ui.countNotes[p[0]] = {});
+            m[p[1]] = el.value;
+            const t = noteSum(p[0]), v = E.parse(el.value);
+            el.classList.toggle("invalid", el.value.trim() !== "" && (!v || v.lt(0) || !v.isInteger()));
+            dr[p[0]] = t && t !== "bad" ? t.toFixed() : "";
+            $('[data-actual="' + p[0] + '"]', main).value = dr[p[0]];
+            update();
+        });
+    });
     update();
 
     main.onclick = async function (e) {
@@ -2551,7 +2627,7 @@ function renderCount(main) {
         if (st) { settleLater(st.dataset.settle); return; }
         const b = e.target.closest("[data-act]");
         if (!b) return;
-        if (b.dataset.act === "count-clear") { ui.countDraft = {}; render(); return; }
+        if (b.dataset.act === "count-clear") { ui.countDraft = {}; ui.countNotes = {}; render(); return; }
         if (b.dataset.act !== "count-approve") return;
         const err = $("#countErr"); err.textContent = "";
         const ls = lines();
@@ -2570,6 +2646,11 @@ function renderCount(main) {
             id: uid("k"), type: "count", no: nextNo("K", "count"), day: openDay(), at: nowISO(), settled: choice === "settle", reason: reason, refRates: E.refRatesToStrings(ST.refs),
             lines: ls.map(function (l) { return { cur: l.cur, recorded: l.recorded.toFixed(), actual: l.actual.toFixed(), diff: l.actual.minus(l.recorded).toFixed() }; })
         };
+        /* تفصيل الفئات يُحفظ مع السطر حين يطابق مجموعه المبلغ الفعلي */
+        rec.lines.forEach(function (l) {
+            const t = notesTotal(l.cur), m = (ui.countNotes || {})[l.cur];
+            if (t && t !== "bad" && t.eq(l.actual)) { l.notes = {}; Object.keys(m).forEach(function (n) { const k = E.parse(m[n]); if (k && k.gt(0)) l.notes[n] = k.toNumber(); }); }
+        });
         if (rec.settled) rec.settledAt = rec.at;
         try {
             await commit([rec], {
@@ -2583,7 +2664,7 @@ function renderCount(main) {
                     return null;
                 }
             });
-            ui.countDraft = {};
+            ui.countDraft = {}; ui.countNotes = {};
             toast(rec.settled ? "تم اعتماد الجرد وتسوية الأرصدة" : "تم حفظ الجرد دون تعديل الأرصدة", "ok");
             render();
         } catch (er) { err.textContent = failMsg(er); }
@@ -3054,10 +3135,10 @@ function renderSettings(main) {
     const opsExist = ledgerOps().length > 0;
     const isMgr = can("settings");
     const opening = records.get("opening");
-    const lastBackup = lsGet("sx_last_backup");
     main.innerHTML = pageHead("الإعدادات", "الإصدار " + APP_VERSION + " — رمز هذا الجهاز: " + esc(deviceCode())) +
         (!isMgr ? '<div class="alert info">الإعدادات للمدير. يمكنك تغيير كلمة مرورك والوضع الليلي فقط.</div>' : "") +
 
+        lookCard() +
         /* العملات */
         (isMgr ? '<div class="card"><h3>إعدادات العملات</h3><p class="muted small">الدولار عملة القياس المحاسبي للأرباح، والليرة السورية الجديدة عملة العرض الأولى. ' + (opsExist ? "لا يمكن تغيير رموز العملات بعد بدء العمليات." : "") + "</p>" +
             '<div class="table-wrap"><table><thead><tr><th>مفعّلة</th><th>الاسم</th><th>الرمز</th><th>العلامة</th><th>المنازل العشرية</th><th>القوة في التسعير</th></tr></thead><tbody>' +
@@ -3086,6 +3167,9 @@ function renderSettings(main) {
             set.currencies.filter(function (c) { return c.code !== "USD" && c.enabled && !isGone(c.code); }).map(function (c) {
                 return '<label class="field"><span>' + esc(c.name) + '</span><input class="num-in" inputmode="decimal" data-ref="' + c.code + '" value="' + esc((set.refOverride || {})[c.code] || "") + '" placeholder="' + (ST.refs[c.code] ? fmtTrim(ST.refs[c.code], 6) : "") + '"></label>';
             }).join("") + "</div>" +
+            '<h4 style="margin-top:14px">الفئات النقدية للجرد</h4><p class="muted small">افصل بين الفئات بمسافة. الفارغ يعيد الفئات الافتراضية.</p><div class="grid g3">' + set.currencies.filter(function (c) { return c.enabled && !isGone(c.code); }).map(function (c) {
+                return '<label class="field"><span>' + esc(c.name) + '</span><input class="ltr" data-notes="' + esc(c.code) + '" value="' + esc(notesOf(set, c.code).join(" ")) + '"></label>';
+            }).join("") + "</div>" +
             '<p class="muted small">أسعار الشراء والبيع وسعر الدولار مقابل الليرة: من صفحة <a href="#" data-go="rates">أسعار الصرف</a>.</p></div>' : "") +
 
         /* الإقفال */
@@ -3113,10 +3197,10 @@ function renderSettings(main) {
 
         /* النظام والنسخ */
         '<div class="card"><h3>النظام والنسخ الاحتياطي</h3>' +
-        '<div class="alert ' + (staleBackup() || !lastBackup ? "warn" : "info") + '"><b>مهم:</b> IndexedDB ليست بديلاً عن النسخ الاحتياطي: حذف بيانات المتصفح أو تلف الجهاز قد يؤدي إلى فقدان البيانات. نزّل نسخة احتياطية بانتظام' + (lastBackup ? " (آخر نسخة من هذا الجهاز: " + esc(fmtDateTime(lastBackup)) + ")" : " (لم تُنزَّل نسخة من هذا الجهاز بعد)") + ".</div>" +
+        '<p class="muted small">بيانات المتصفح ليست بديلاً عن النسخ: حذفها أو تلف الجهاز قد يُفقدها. احفظ نسخة خارج الجهاز بانتظام.</p>' +
         '<div class="row"><button class="btn" data-act="theme">الوضع الليلي/النهاري</button>' +
         (can("backup") ? '<button class="btn primary" data-act="backup"><i class="ti ti-download" aria-hidden="true"></i>تنزيل نسخة احتياطية (JSON)</button><button class="btn danger" data-act="restore"><i class="ti ti-restore" aria-hidden="true"></i>استعادة نسخة احتياطية</button><button class="btn act-xlsx" data-act="export-xlsx"><i class="ti ti-table" aria-hidden="true"></i>تصدير كل العمليات Excel</button>' : "") +
-        "</div>" +
+        "</div>" + (can("backup") ? '<h4 style="margin:18px 0 10px">النسخ التلقائي</h4><div id="backupPanel"></div>' : "") +
         '<label class="field" style="margin-top:12px;max-width:260px"><span>رمز هذا الجهاز (يظهر في أرقام العمليات)</span><input id="stDev" value="' + esc(deviceCode()) + '" maxlength="3" class="ltr"></label>' +
         "</div>" +
 
@@ -3129,6 +3213,7 @@ function renderSettings(main) {
         (isMgr ? '<div class="card" style="border-color:var(--danger)"><h3 class="neg">منطقة الخطر</h3><p class="muted small">حذف كل البيانات من هذا الجهاز (لا يحذف النسخة على Firebase). نزّل نسخة احتياطية أولاً.</p><button class="btn danger" data-act="wipe"><i class="ti ti-trash" aria-hidden="true"></i>حذف كل البيانات من هذا الجهاز</button></div>' : "");
 
     renderSyncPanel();
+    renderBackupPanel();
     $$("[data-sc]", main).forEach(function (el) {
         const h = function () {
             const c = set.currencies[Number(el.dataset.i)], k = el.dataset.sc;
@@ -3205,6 +3290,12 @@ function renderSettings(main) {
                 const mkt = E.refRates(Object.assign({}, S, { refOverride: {} }))[el.dataset.ref], cr = mkt ? E.compareRate(S, r, mkt) : null;
                 if (cr && cr.level === "block") { toast("السعر المرجعي لـ " + esc(el.dataset.ref) + ": " + rateIssueText(cr, "منتصف الشراء والبيع"), "bad", 8000); return; }
             }
+            for (const el of $$("[data-notes]", main)) {
+                if (el.value.trim() === el.defaultValue.trim()) continue;
+                const v = parseNotes(el.value);
+                if (!v) { toast("فئات " + esc(curName(el.dataset.notes)) + ": اكتب أرقاماً بينها مسافة، مثل 100 50 20.", "bad"); return; }
+                set.denoms = Object.assign({}, set.denoms); set.denoms[el.dataset.notes] = v;
+            }
             const old = settingsRec();
             if (opsExist && old.valuation !== set.valuation && !(await confirmBox("تغيير سياسة الاعتراف بالأرباح", "سيعاد احتساب أرباح كل العمليات السابقة وفق السياسة الجديدة، وستحتاج الأيام المقفلة إلى إعادة اعتماد.", "تغيير السياسة", "edit"))) return;
             try {
@@ -3274,7 +3365,8 @@ function changePassword(id, forced) {
             });
             if (self) { me = users().find(function (x) { return x.id === id; }); saveSession(); }
             toast("تم تغيير كلمة المرور. تُطبَّق على كل الأجهزة بعد المزامنة.", "ok");
-            render();
+            /* الحفظ يتأخر لحظة: لا تُمسح خانات بدأ المستخدم ملأها */
+            renderSoft();
         } catch (e) { toast(failText(e), "bad"); }
     });
 }
@@ -3331,6 +3423,7 @@ async function wipeAll() {
     if (v !== "حذف") { if (v) toast("لم يُحذف شيء", "info"); return; }
     try {
         await DB.write([], [{ key: "sync", enabled: false, workspace: syncMeta.workspace, lastPull: 0, dirty: {}, lastSyncAt: 0, config: syncMeta.config || "" }], true);
+        lsSet("sx_telegram", null);
         location.reload();
     } catch (e) { toast(failText(e), "bad"); }
 }
@@ -3349,14 +3442,11 @@ function backupPayload() {
     return { format: BACKUP_FORMAT, version: BACKUP_VERSION, dbVersion: DB_VERSION, appVersion: APP_VERSION, exportedAt: nowISO(), device: deviceCode(), count: list.length, checksum: sha256(body), records: list };
 }
 function downloadBackup() {
-    const data = JSON.stringify(backupPayload(), null, 1);
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(new Blob([data], { type: "application/json" }));
-    a.download = "smart-exchange-backup-" + openDay() + "-" + Date.now().toString(36) + ".json";
-    document.body.appendChild(a); a.click();
-    setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
-    lsSet("sx_last_backup", nowISO());
+    saveBackupFile(backupText());
+    const now = nowISO();
+    lsSet("sx_last_backup", now); bkSave({ at: now, where: "مجلد التنزيلات" });
     toast("تم تنزيل النسخة الاحتياطية (" + records.size + " سجل). احفظها في مكان آمن خارج الجهاز.", "ok");
+    renderBackupPanel();
 }
 /* فحص شكل سجل قادم من خارج هذا الجهاز (نسخة أو سحابة): يمنع تعطّل النظام أو حقن محتوى في الصفحات */
 function recordProblem(r) {
@@ -3364,7 +3454,7 @@ function recordProblem(r) {
     if (r.day && !DAY_RE.test(r.day)) return "تاريخ غير صالح";
     for (const k of ["at", "createdAt", "updatedAt", "closedAt"]) if (r[k] && (typeof r[k] !== "string" || isNaN(Date.parse(r[k])))) return "وقت غير صالح";
     for (const k of ["cur", "inCur", "outCur", "extraCur"]) if (r[k] && !code.test(r[k])) return "رمز عملة غير صالح";
-    for (const k of ["inAmt", "outAmt", "amount", "usdValue", "buy", "sell", "unitCost"]) if (r[k] !== undefined && r[k] !== null && r[k] !== "" && E.parse(r[k]) === null) return "رقم غير صالح";
+    for (const k of ["inAmt", "outAmt", "amount", "usdValue", "buy", "sell", "oldBuy", "oldSell", "unitCost"]) if (r[k] !== undefined && r[k] !== null && r[k] !== "" && E.parse(r[k]) === null) return "رقم غير صالح";
     if (r.lines && (!Array.isArray(r.lines) || r.lines.some(function (l) { return !l || !code.test(l.cur); }))) return "سطور غير صالحة";
     if (r.balances && Object.keys(r.balances).some(function (k) { return !code.test(k); })) return "رمز عملة غير صالح";
     if (r.type === "rate" && !/^[A-Z]{2,5}\/[A-Z]{2,5}$/.test(r.pair || "")) return "زوج عملات غير صالح";
@@ -3401,20 +3491,20 @@ function validateBackup(obj) {
 function pickRestoreFile() {
     if (!can("backup") && hasOpening()) { toast("لم تُستعد النسخة: الاستعادة للمدير فقط. ادخل بحساب مدير.", "bad"); return; }
     const inp = document.createElement("input");
-    inp.type = "file"; inp.accept = ".json,application/json";
+    inp.type = "file"; inp.accept = ".json,.gz,application/json,application/gzip";
     inp.onchange = function () { if (inp.files[0]) restoreFromFile(inp.files[0]); };
     inp.click();
 }
 async function restoreFromFile(file) {
     let obj;
-    try { obj = JSON.parse(await file.text()); }
-    catch (e) { toast("تعذرت قراءة الملف ولم تتغير البيانات: ليس نسخة احتياطية صالحة. اختر الملف الذي نزّلته من هذا النظام.", "bad"); return; }
+    try { obj = JSON.parse(await readBackupText(file)); }
+    catch (e) { toast(e && e.user ? failText(e) : "تعذرت قراءة الملف ولم تتغير البيانات: ليس نسخة احتياطية صالحة. اختر الملف الذي نزّلته من هذا النظام.", "bad"); return; }
     const err = validateBackup(obj);
     if (err) { toast(err, "bad", 8000); return; }
     const counts = {};
     obj.records.forEach(function (r) { if (!r.deleted) counts[r.type] = (counts[r.type] || 0) + 1; });
     const days = obj.records.filter(function (r) { return r.type === "exchange" && !r.deleted; }).map(function (r) { return r.day; }).sort();
-    const names = { exchange: "عمليات صرافة", cash: "حركات صندوق", costadj: "تسويات تكلفة", withdrawal: "سحوبات أرباح", count: "عمليات جرد", close: "أيام مقفلة", rate: "أسعار أزواج", audit: "سجلات تدقيق", opening: "رصيد افتتاحي", settings: "إعدادات" };
+    const names = { exchange: "عمليات صرافة", cash: "حركات صندوق", costadj: "تسويات تكلفة", withdrawal: "سحوبات أرباح", count: "عمليات جرد", close: "أيام مقفلة", rate: "أسعار أزواج", audit: "سجلات تدقيق", pricelog: "تغييرات أسعار", profitcount: "جرد أرباح", opening: "رصيد افتتاحي", settings: "إعدادات" };
     const summary = '<div class="kv">' + "<div>تاريخ النسخة</div><div>" + esc(fmtDateTime(obj.exportedAt)) + "</div><div>عدد السجلات</div><div>" + obj.records.length + "</div>" +
         Object.keys(counts).map(function (k) { return "<div>" + esc(names[k] || k) + "</div><div>" + counts[k] + "</div>"; }).join("") +
         (days.length ? "<div>الفترة</div><div>" + fmtDay(days[0]) + " — " + fmtDay(days[days.length - 1]) + "</div>" : "") + "</div>" +
@@ -3850,6 +3940,562 @@ function renderSyncUI() {
 }
 
 /* =========================================================
+   النسخ الاحتياطي التلقائي (فكرة Work_1)
+   ---------------------------------------------------------
+   بعد كل إقفال يوم، ومرة يومياً عند أول حفظ: إلى مجلد مختار أو تليجرام، وإلا تنزيل عادي.
+   كل ما هنا إعدادات لهذا الجهاز وحده: لا يدخل النسخة ولا المزامنة.
+   ========================================================= */
+const TG_API = "https://api.telegram.org/bot";
+const FOLDER_OK = typeof window.showDirectoryPicker === "function";
+let bkFolder = null, bkTimer = null, bkReason = "", tgBusy = null;
+function lsJSON(k) { try { return JSON.parse(lsGet(k) || "{}") || {}; } catch (e) { return {}; } }
+function bkState() { return lsJSON("sx_backup_state"); }
+function bkSave(patch) { lsSet("sx_backup_state", JSON.stringify(Object.assign(bkState(), patch))); }
+function backupText() { return JSON.stringify(backupPayload(), null, 1); }
+function saveBackupFile(text) {
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([text], { type: "application/json" }));
+    a.download = "smart-exchange-backup-" + clockDay() + "-" + Date.now().toString(36) + ".json";
+    document.body.appendChild(a); a.click();
+    setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+}
+function queueAutoBackup(changes) {
+    if (bkState().auto === false || !can("backup") || !hasOpening() || !ledgerOps().length) return;
+    const closing = changes.some(function (r) { return r.type === "close" && r.status === "closed"; });
+    const work = changes.some(function (r) { return r.type !== "settings" && r.type !== "audit"; });
+    if (!closing && !(work && bkState().day !== clockDay())) return;
+    if (closing) bkReason = "إقفال اليوم"; else if (!bkReason) bkReason = "أول حفظ اليوم";
+    clearTimeout(bkTimer);
+    bkTimer = setTimeout(function () { runBackup(bkReason, false); bkReason = ""; }, 400);
+}
+/* manual: طلبها المستخدم بزر، فتظهر رسالة نجاح كاملة */
+async function runBackup(reason, manual) {
+    const text = backupText(), count = records.size, done = [], bad = [];
+    if (bkFolder) {
+        try {
+            if (await folderAllowed()) done.push("المجلد «" + bkFolder.name + "» باسم " + await writeToFolder(text, count));
+            else bad.push("لم يسمح المتصفح بالكتابة في المجلد «" + bkFolder.name + "»");
+        } catch (e) { console.warn("backup folder", e); bad.push("تعذرت الكتابة في المجلد «" + bkFolder.name + "»: ربما نُقل أو حُذف. اختره من جديد من الإعدادات"); }
+    }
+    if (tgReady()) { if (await tgSend(reason, text)) done.push("تليجرام"); else bad.push("لم تصل إلى تليجرام: " + lsJSON("sx_telegram").err + ". ستُعاد المحاولة عند عودة الاتصال"); }
+    if (!done.length) { saveBackupFile(text); done.push("مجلد التنزيلات"); }
+    const now = nowISO();
+    bkSave({ day: clockDay(), at: now, where: done.join("، و") });
+    lsSet("sx_last_backup", now);
+    toast((manual ? "تمت النسخة الاحتياطية" : "نُسخت بياناتك تلقائياً (" + esc(reason) + ")") + ": " + count + " سجل إلى " + esc(done.join("، و")) + ".", manual ? "ok" : "info");
+    if (bad.length) toast("<b>النسخ الاحتياطي:</b> " + esc(bad.join(". ")) + ".", "warn");
+    if (ui.section === "settings") renderBackupPanel(); else renderSyncUI();
+}
+async function folderAllowed() {
+    if (!bkFolder.queryPermission) return true;
+    if ((await bkFolder.queryPermission({ mode: "readwrite" })) === "granted") return true;
+    return (await bkFolder.requestPermission({ mode: "readwrite" })) === "granted";
+}
+/* ملف واحد لكل يوم. لا يُكتب فوق نسخة فيها سجلات أكثر (جهاز مُسح ثم أُعيد فتحه مثلاً): تُحفظ باسم جديد */
+async function writeToFolder(text, count) {
+    let name = "smart-exchange-backup-" + clockDay() + "-" + deviceCode() + ".json", old = 0;
+    try { old = Number(JSON.parse(await (await (await bkFolder.getFileHandle(name)).getFile()).text()).count) || 0; }
+    catch (e) { if (e && e.name !== "NotFoundError") old = Infinity; }
+    if (old > count) name = name.replace(".json", "-" + Date.now().toString(36) + ".json");
+    const out = await (await bkFolder.getFileHandle(name, { create: true })).createWritable();
+    await out.write(text); await out.close();
+    return name;
+}
+async function chooseFolder() {
+    let h;
+    try { h = await window.showDirectoryPicker({ id: "sx-backups", mode: "readwrite", startIn: "documents" }); }
+    catch (e) { if (!e || e.name !== "AbortError") toast("تعذر اختيار المجلد: " + failText(e), "bad"); return; }
+    bkFolder = h;
+    await DB.write([], [{ key: "backupFolder", handle: h }]);
+    await runBackup("اختيار المجلد", true);
+}
+
+/* ---------- تليجرام: الرمز على هذا الجهاز فقط (localStorage)، لا في السجلات ولا النسخة ولا المزامنة ---------- */
+function tgSave(patch) { lsSet("sx_telegram", JSON.stringify(Object.assign(lsJSON("sx_telegram"), patch))); }
+function tgReady() { const t = lsJSON("sx_telegram"); return !!(t.token && t.chatId); }
+async function tgCall(method, body, token) {
+    let res, json;
+    try { res = await fetch(TG_API + token + "/" + method, { method: "POST", body: body }); }
+    catch (e) { throw new UserError("لا يوجد اتصال بتليجرام (الإنترنت مقطوع أو تليجرام محجوب)"); }
+    try { json = await res.json(); } catch (e) { json = { description: "HTTP " + res.status }; }
+    if (json.ok) return json.result;
+    const d = String(json.description || "");
+    throw new UserError(json.error_code === 401 || json.error_code === 404 ? "رمز البوت غير صحيح" : /chat not found/i.test(d) ? "المحادثة غير موجودة؛ أرسل رسالة للبوت ثم اكتشفها من جديد" :
+        /blocked/i.test(d) ? "البوت محظور من حسابك" : /rights|administrator/i.test(d) ? "البوت لا يملك صلاحية النشر" : /too (big|large)/i.test(d) ? "الملف أكبر من حد تليجرام" : "رفض تليجرام الطلب: " + d);
+}
+/* رفع واحد في كل مرة */
+function tgSend(reason, text) {
+    const prev = tgBusy || Promise.resolve();
+    tgBusy = prev.then(async function () {
+        const t = lsJSON("sx_telegram");
+        try {
+            const data = text || backupText(), name = "smart-exchange-backup-" + clockDay() + "-" + deviceCode() + ".json";
+            const gz = typeof CompressionStream === "function" ? await new Response(new Blob([data]).stream().pipeThrough(new CompressionStream("gzip"))).blob() : null;
+            const form = new FormData();
+            form.append("chat_id", t.chatId);
+            form.append("document", new File([gz || data], name + (gz ? ".gz" : ""), { type: gz ? "application/gzip" : "application/json" }));
+            form.append("caption", "نسخة احتياطية — " + (S.shopName || "نظام الصرافة") + "\n" + fmtDateTime(nowISO()) + " · " + records.size + " سجل\n" + (reason || ""));
+            form.append("disable_notification", "true");
+            await tgCall("sendDocument", form, t.token);
+            tgSave({ sentAt: nowISO(), err: "", pending: false });
+            return true;
+        } catch (e) { tgSave({ err: failMsg(e), pending: true }); return false; }
+    });
+    return tgBusy;
+}
+async function tgRetry() {
+    if (!me || !can("backup") || !tgReady() || !lsJSON("sx_telegram").pending) return;
+    if (await tgSend("إعادة محاولة")) { lsSet("sx_last_backup", nowISO()); bkSave({ at: nowISO(), where: "تليجرام" }); toast("وصلت النسخة المتأخرة إلى تليجرام.", "info"); renderBackupPanel(); }
+}
+async function tgDetect() {
+    const el = $("#tgToken"), token = (el && el.value.trim()) || lsJSON("sx_telegram").token || "";
+    if (!/^\d+:[\w-]{20,}$/.test(token)) { toast("الصق رمز البوت كما أعطاه BotFather: أرقام ثم نقطتان ثم حروف.", "bad"); return; }
+    try {
+        const bot = await tgCall("getMe", null, token), ups = await tgCall("getUpdates", null, token), chats = [];
+        (ups || []).slice().reverse().forEach(function (u) {
+            const m = u.message || u.channel_post || u.my_chat_member || u.edited_message || u.edited_channel_post;
+            if (m && m.chat && !chats.some(function (c) { return c.id === m.chat.id; })) chats.push(m.chat);
+        });
+        if (!chats.length) { toast("البوت <b class=\"ltr\">@" + esc(bot.username || "") + "</b> يعمل، لكن لم تصله رسالة. افتحه في تليجرام واضغط Start ثم أعد «اكتشاف المحادثة».", "warn"); return; }
+        const kinds = { private: "محادثة خاصة", group: "مجموعة: يراها كل أعضائها", supergroup: "مجموعة: يراها كل أعضائها", channel: "قناة: يراها كل مشتركيها" };
+        const nameOf = function (c) { return c.title || [c.first_name, c.last_name].filter(Boolean).join(" ") || c.username || String(c.id); };
+        const pick = await modal("<h3>إلى من تُرسل النسخ؟</h3><div class=\"alert warn\">النسخة فيها كل السجلات وبصمات كلمات مرور المستخدمين. اختر محادثتك الخاصة فقط، ولا تختر اسماً لا تعرفه.</div><div class=\"stack\">" + chats.slice(0, 6).map(function (c, i) {
+            return '<button type="button" class="btn big chat-pick" data-modal="' + i + '"><b>' + esc(nameOf(c)) + "</b><small>" + esc(kinds[c.type] || c.type || "") + "</small></button>";
+        }).join("") + '</div><div class="actions"><button class="btn" data-modal="cancel">إلغاء</button></div>', { kind: "edit" });
+        if (pick === null) return;
+        const c = chats[Number(pick)];
+        tgSave({ token: token, chatId: String(c.id), title: nameOf(c), bot: bot.username || "", err: "", pending: false });
+        renderBackupPanel();
+        if (await tgSend("تجربة")) { lsSet("sx_last_backup", nowISO()); bkSave({ at: nowISO(), where: "تليجرام" }); toast("رُبط تليجرام ووصلت أول نسخة إلى <b>" + esc(nameOf(c)) + "</b>.", "ok"); }
+        else toast("حُفظت المحادثة لكن لم تصل النسخة: " + esc(lsJSON("sx_telegram").err) + ".", "bad");
+        renderBackupPanel();
+    } catch (e) { toast("لم يكتمل الربط: " + failText(e) + ".", "bad"); }
+}
+function renderBackupPanel() {
+    const box = $("#backupPanel");
+    if (!box) return;
+    const st = bkState(), tg = lsJSON("sx_telegram"), last = lsGet("sx_last_backup"), typed = $("#tgToken") ? $("#tgToken").value : "", open = $("#tgBox") ? !$("#tgBox").hidden : tgReady();
+    const age = last ? Math.floor((Date.now() - Date.parse(last)) / 864e5) : null;
+    box.innerHTML = '<div class="alert ' + (staleBackup() || !last ? "warn" : "ok") + '"><b>آخر نسخة من هذا الجهاز:</b> ' + (last ? (age ? "قبل " + age + " يوم" : "اليوم") + " (" + esc(fmtDateTime(last)) + ")" + (st.where && st.at === last ? " إلى " + esc(st.where) : "") : "لا توجد بعد") + ".</div>" +
+        '<label class="check"><input type="checkbox" id="bkAuto"' + (st.auto === false ? "" : " checked") + "> نسخ تلقائي بعد كل إقفال يوم، ومرة يومياً عند أول حفظ</label>" +
+        '<div class="kv" style="margin:12px 0"><div>مكان الحفظ</div><div>' + (bkFolder ? "المجلد <b>" + esc(bkFolder.name) + "</b>" : tgReady() ? "تليجرام فقط" : "مجلد التنزيلات") + "</div></div>" +
+        (FOLDER_OK ? '<div class="row"><button type="button" class="btn ' + (bkFolder ? "act-edit" : "primary") + '" data-bk="folder"><i class="ti ti-folder" aria-hidden="true"></i>' + (bkFolder ? "تغيير المجلد" : "اختيار مجلد للنسخ") + "</button>" + (bkFolder ? '<button type="button" class="btn" data-bk="nofolder"><i class="ti ti-x" aria-hidden="true"></i>العودة إلى التنزيلات</button>' : "") + "</div>" :
+            '<p class="muted small">اختيار مجلد ثابت يعمل في Chrome وEdge على الكمبيوتر. هنا تُنزَّل النسخة كملف.</p>') +
+        '<div class="reveals">' + revealHTML("tgBox", "نسخة إلى تليجرام", '<div class="alert warn">النسخة فيها كل السجلات وبصمات كلمات مرور المستخدمين. أرسلها إلى محادثة خاصة بك وحدك، لا إلى مجموعة.</div>' +
+            (tgReady() ? '<div class="kv"><div>المحادثة</div><div><b>' + esc(tg.title || tg.chatId) + "</b></div><div>آخر إرسال</div><div>" + (tg.sentAt ? esc(fmtDateTime(tg.sentAt)) : "—") + (tg.err ? ' <span class="neg">' + esc(tg.err) + "</span>" : "") + "</div></div>" :
+                '<p class="small muted">أنشئ بوتاً من BotFather في تليجرام، ثم افتح البوت واضغط Start، ثم الصق رمزه هنا.</p>') +
+            '<label class="field" style="margin-top:10px"><span>رمز البوت (يُحفظ على هذا الجهاز فقط)</span><input id="tgToken" type="password" class="ltr" autocomplete="off" placeholder="' + (tgReady() ? "محفوظ — الصق رمزاً جديداً لتغييره" : "123456789:AA…") + '"></label>' +
+            '<div class="row" style="margin-top:10px"><button type="button" class="btn ' + (tgReady() ? "act-edit" : "primary") + '" data-bk="tg-detect"><i class="ti ti-brand-telegram" aria-hidden="true"></i>' + (tgReady() ? "تغيير المحادثة" : "اكتشاف المحادثة") + "</button>" +
+            (tgReady() ? '<button type="button" class="btn success" data-bk="tg-send"><i class="ti ti-cloud-upload" aria-hidden="true"></i>إرسال نسخة الآن</button><button type="button" class="btn danger" data-bk="tg-off"><i class="ti ti-trash" aria-hidden="true"></i>حذف الربط والرمز</button>' : "") + "</div>", open) + "</div>";
+    if (typed) $("#tgToken").value = typed;
+    bindReveals(box);
+    $("#bkAuto").addEventListener("change", function (e) { bkSave({ auto: e.target.checked }); toast(e.target.checked ? "فُعّل النسخ التلقائي." : "أُوقف النسخ التلقائي على هذا الجهاز. نزّل النسخ بنفسك.", e.target.checked ? "ok" : "warn"); });
+    box.onclick = async function (e) {
+        const b = e.target.closest("[data-bk]");
+        if (!b || b.disabled) return;
+        const k = b.dataset.bk;
+        b.disabled = true;
+        try {
+            if (k === "folder") await chooseFolder();
+            if (k === "nofolder") { bkFolder = null; await DB.write([], [{ key: "backupFolder", handle: null }]); }
+            if (k === "tg-detect") await tgDetect();
+            if (k === "tg-send") { if (await tgSend("نسخ يدوي")) { lsSet("sx_last_backup", nowISO()); bkSave({ at: lsGet("sx_last_backup"), where: "تليجرام" }); toast("وصلت النسخة إلى تليجرام.", "ok"); } else toast("لم تصل النسخة: " + esc(lsJSON("sx_telegram").err) + ".", "bad"); }
+            if (k === "tg-off" && await confirmBox("حذف ربط تليجرام", "<p>يُحذف رمز البوت والمحادثة <b>" + esc(tg.title || "") + "</b> من هذا الجهاز. النسخ التي وصلت إلى تليجرام تبقى هناك.</p>", "حذف الربط والرمز", "danger")) lsSet("sx_telegram", null);
+        } finally { b.disabled = false; if (k !== "folder" || bkFolder) renderBackupPanel(); }
+    };
+}
+/* النسخة العادية أو المضغوطة (.gz) */
+async function readBackupText(file) {
+    const h = new Uint8Array(await file.slice(0, 2).arrayBuffer());
+    if (h[0] !== 0x1f || h[1] !== 0x8b) return file.text();
+    if (typeof DecompressionStream !== "function") throw new UserError("هذا المتصفح لا يفك الملفات المضغوطة (.gz). افتحها في متصفح أحدث.");
+    return new Response(file.stream().pipeThrough(new DecompressionStream("gzip"))).text();
+}
+
+/* =========================================================
+   البحث الشامل: Ctrl+K أو زر الشريط العلوي
+   ========================================================= */
+/* توحيد الكتابة: الأرقام العربية، والهمزات، والتاء المربوطة، والتشكيل، وفواصل الآلاف */
+function fold(t) {
+    return String(t === null || t === undefined ? "" : t)
+        .replace(/[٠-٩]/g, function (d) { return String(d.charCodeAt(0) - 0x0660); }).replace(/[۰-۹]/g, function (d) { return String(d.charCodeAt(0) - 0x06F0); })
+        .replace(/[\u064B-\u0652\u0640\u200e\u200f]/g, "").replace(/[أإآٱ]/g, "ا").replace(/ة/g, "ه").replace(/ى/g, "ي").replace(/٫/g, ".")
+        .replace(/(\d)[,٬](?=\d{3}(?!\d))/g, "$1").toLowerCase().trim();
+}
+const FIND_TYPES = { exchange: ["عملية صرافة", "arrows-exchange", "exchange"], cash: ["حركة صندوق", "cash-register", "cashbox"], withdrawal: ["سحب أرباح", "moneybag", "withdraw"], count: ["جرد", "clipboard-check", "count"], costadj: ["تسوية تكلفة", "scale", "costs"], profitcount: ["جرد أرباح", "report-money", "pcount"] };
+function findText(r) {
+    if (r.type === "exchange") return "استلام " + fmtCur(r.inAmt, r.inCur) + " · تسليم " + fmtCur(r.outAmt, r.outCur);
+    if (r.type === "withdrawal") return "سحب " + fmtCur(r.amount, r.cur);
+    if (r.type === "count") return (r.lines || []).map(function (l) { return fmtCur(l.actual, l.cur); }).join(" · ");
+    if (r.type === "cash") return (CASH_KINDS[r.kind || "add"] || "") + (r.amount || r.target ? " " + fmtCur(r.amount || r.target, r.cur) : " " + curName(r.cur));
+    return r.type === "costadj" ? describeRecord(r) : "جرد أرباح " + fmtDay(r.day);
+}
+function findIndex() {
+    const plain = function (v) { const n = v === undefined || v === null || v === "" ? null : E.parse(v); return n ? n.toFixed() : ""; };
+    return Array.from(records.values()).filter(function (r) { return !r.deleted && FIND_TYPES[r.type]; }).map(function (r) {
+        const curCodes = [r.inCur, r.outCur, r.cur].concat((r.lines || []).map(function (l) { return l.cur; })).filter(Boolean);
+        const keys = [r.no, plain(r.inAmt), plain(r.outAmt), plain(r.amount), plain(r.target)].concat(r.type === "count" ? r.lines.map(function (l) { return plain(l.actual); }) : []).filter(Boolean).map(fold);
+        return { r: r, keys: keys, text: keys.concat(fold([FIND_TYPES[r.type][0], fmtDay(r.day), r.day, r.note, r.reason, r.createdBy].concat(curCodes, curCodes.map(curName)).join(" "))).join(" ") };
+    }).sort(function (a, b) { return String(a.r.at || "") < String(b.r.at || "") ? 1 : -1; });
+}
+function findIn(index, q) {
+    const words = fold(q).split(/\s+/).filter(Boolean);
+    if (!words.length) return [];
+    return index.filter(function (x) { return words.every(function (w) { return x.text.indexOf(w) >= 0; }); }).map(function (x) {
+        return { r: x.r, s: x.keys.some(function (k) { return words.indexOf(k) >= 0; }) ? 2 : x.keys.some(function (k) { return words.some(function (w) { return k.indexOf(w) === 0; }); }) ? 1 : 0 };
+    }).sort(function (a, b) { return b.s - a.s; }).slice(0, 30).map(function (x) { return x.r; });
+}
+async function openSearch() {
+    if (!me || $(".modal-back") || $("#board")) return;
+    const index = findIndex();
+    const pages = Object.keys(SECTION_NAMES).filter(function (k) { return hasOpening() || k === "settings" || k === "more"; });
+    const item = function (v, tone, icon, title, sub) { return '<button type="button" class="find-item" data-modal="' + esc(v) + '"><span class="l-ic s-' + tone + '"><i class="ti ti-' + icon + '" aria-hidden="true"></i></span><span class="l-txt"><b>' + title + "</b><small>" + sub + "</small></span></button>"; };
+    const v = await modal('<h3 class="sr-only">بحث شامل</h3><label class="find-box"><i class="ti ti-search" aria-hidden="true"></i><span class="sr-only">كلمة البحث</span><input id="findQ" autocomplete="off" autofocus placeholder="رقم عملية، مبلغ، ملاحظة، تاريخ، أو اسم صفحة"></label><div class="find-list" id="findList" aria-live="polite"></div><div class="actions"><button type="button" class="btn" data-modal="cancel">إغلاق</button><span class="muted small keys"><kbd>↑</kbd> <kbd>↓</kbd> للتنقل · <kbd>Enter</kbd> للفتح</span></div>', {
+        onOpen: function (box) {
+            const q = $("#findQ", box), list = $("#findList", box);
+            const draw = function () {
+                const text = fold(q.value);
+                const sec = pages.filter(function (k) { return text && fold(SECTION_NAMES[k]).indexOf(text) >= 0; });
+                const recs = findIn(index, q.value);
+                list.innerHTML = !text ? '<p class="empty">اكتب جزءاً من الرقم أو المبلغ أو الملاحظة. الأرقام العربية مقبولة.</p>' :
+                    sec.map(function (k) { return item("sec:" + k, k, SECTION_ICONS[k], esc(SECTION_NAMES[k]), "فتح الصفحة"); }).join("") +
+                    recs.map(function (r) { const t = FIND_TYPES[r.type]; return item("rec:" + r.id, t[2], t[1], findText(r), t[0] + ' <span class="ltr">' + esc(r.no || "") + "</span> · " + fmtDay(r.day) + (r.note || r.reason ? " · " + esc(r.note || r.reason) : "")); }).join("") ||
+                    '<p class="empty">لا توجد نتائج. جرّب رقماً أقصر أو كلمة من الملاحظة.</p>';
+            };
+            q.addEventListener("input", draw); draw();
+            box.addEventListener("keydown", function (e) {
+                const all = $$(".find-item", box), i = all.indexOf(document.activeElement);
+                if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); const n = i + (e.key === "ArrowDown" ? 1 : -1); if (n < 0) q.focus(); else if (all[n]) all[n].focus(); }
+                if (e.key === "Enter" && e.target === q && all[0]) { e.preventDefault(); all[0].click(); }
+            });
+        }
+    });
+    if (!v) return;
+    if (v.indexOf("sec:") === 0) { go(v.slice(4)); return; }
+    const r = records.get(v.slice(4));
+    if (!r) return;
+    if (r.type === "exchange") { ui.logFilter = { no: r.no }; ui.flash = { id: r.id, at: Date.now(), scroll: true }; go("log"); return; }
+    if (r.type === "profitcount") { showProfitCount(r.id); return; }
+    const w = await modal("<h3>" + FIND_TYPES[r.type][0] + ' <span class="ltr">' + esc(r.no || "") + "</span></h3>" + recordFacts(r) + '<div class="actions"><button type="button" class="btn primary" data-modal="ok"><i class="ti ti-' + FIND_TYPES[r.type][1] + '" aria-hidden="true"></i>فتح صفحة «' + SECTION_NAMES[FIND_TYPES[r.type][2]] + '»</button><button type="button" class="btn" data-modal="cancel">إغلاق</button></div>');
+    if (w === "ok") { ui.flash = { id: r.id, at: Date.now(), scroll: true }; go(FIND_TYPES[r.type][2]); }
+}
+
+/* =========================================================
+   اختصارات لوحة المفاتيح: بموضع المفتاح (event.code) فتعمل واللوحة عربية
+   ========================================================= */
+document.addEventListener("keydown", function (e) {
+    if (e.repeat || !me || $("#app").classList.contains("hidden") || $(".modal-back") || $("#board")) return;
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.code === "KeyK") { e.preventDefault(); openSearch(); return; }
+    if (!e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || ui.section !== "exchange" || !ui.ex || !$("#exInAmt")) return;
+    const n = /^Digit([1-9])$/.exec(e.code), pair = n && uiPairs(S)[Number(n[1]) - 1];
+    if (pair) exSetPair(pair.base, pair.quote, true);
+    else if (e.code === "KeyS") exSetPair(ui.ex.outCur, ui.ex.inCur, true);
+    else if (e.code === "KeyR") exRepeatLast();
+    else return;
+    e.preventDefault();
+});
+/* تغيير زوج العملية المفتوحة: السعر الافتراضي للاتجاه الجديد، والمبلغ المستلم يبقى */
+function exSetPair(inCur, outCur, focus) {
+    const f = ui.ex;
+    f.inCur = inCur; f.outCur = outCur;
+    const r = E.defaultRate(S, inCur, outCur);
+    f.rate = r ? r.toFixed() : ""; f.basis = "rate";
+    if (outCur === S.base) f.costMethod = "avg";
+    const o = E.computeOut(S, inCur, outCur, f.inAmt, f.rate);
+    f.outAmt = o ? E.roundAmount(S, outCur, o).toFixed() : "";
+    renderExchange($("#main"));
+    if (focus) $("#exInAmt").focus();
+}
+function lastExchange() { return byType("exchange").sort(E.sortLedger).pop() || null; }
+/* عملتا آخر عملية واتجاهها فقط، دون مبلغها */
+function exRepeatLast() {
+    const last = lastExchange();
+    if (!last || ui.ex.editId) return;
+    const en = curs(S).map(function (c) { return c.code; });
+    if (en.indexOf(last.inCur) < 0 || en.indexOf(last.outCur) < 0) { toast("عملة آخر عملية لم تعد مستعملة. اختر العملات يدوياً.", "warn"); return; }
+    ui.ex = newExForm();
+    exSetPair(last.inCur, last.outCur, true);
+}
+
+/* =========================================================
+   مؤثرات تنقل معلومة: وميض الصف المحفوظ، وفرق الرصيد
+   ========================================================= */
+/* بعد كل حفظ: ما تغيّر في نقد كل عملة، وأي صف جديد */
+function markChange(prev, next, changes) {
+    const map = {};
+    Object.keys(next.curs).forEach(function (k) { const d = E.cashOf(next.curs[k]).minus(E.cashOf(prev.curs[k])); if (!d.isZero()) map[k] = d; });
+    if (Object.keys(map).length) {
+        ui.delta = { at: Date.now(), map: map };
+        setTimeout(function () { if (ui.delta && Date.now() - ui.delta.at >= 5900) { ui.delta = null; $$(".delta").forEach(function (el) { el.remove(); }); } }, 6000);
+    }
+    const r = changes.find(function (x) { return FIND_TYPES[x.type] && !x.deleted; });
+    if (r) ui.flash = { id: r.id, at: Date.now() };
+}
+function deltaTag(code) {
+    const d = ui.delta && Date.now() - ui.delta.at < 6000 && ui.delta.map[code];
+    return d ? ' <span class="delta ' + cls(d) + '">' + (d.gt(0) ? "+" : "−") + fmt(d.abs(), E.decimalsOf(S, code)) + "</span>" : "";
+}
+/* الصف المحفوظ أو المفتوح من البحث يومض مرة واحدة عند أول ظهور له */
+function flashRow() {
+    const f = ui.flash;
+    if (!f || Date.now() - f.at > 60000) return;
+    const el = $$("[data-rec]", $("#main")).find(function (x) { return x.dataset.rec === f.id; });
+    if (!el) return;
+    ui.flash = null;
+    el.classList.add("flash");
+    setTimeout(function () { el.classList.remove("flash"); }, 2600);
+    if (f.scroll) setTimeout(function () { el.scrollIntoView({ block: "center" }); }, 40);
+}
+function buzz() { try { if (navigator.vibrate && navigator.userActivation && navigator.userActivation.isActive) navigator.vibrate(18); } catch (e) { /* غير مدعوم */ } }
+
+/* =========================================================
+   مظهر هذا الجهاز: حجم الخط وكثافة الجداول
+   ========================================================= */
+const FONT_SIZES = { s: ["صغير", 0.93], m: ["عادي", 1], l: ["كبير", 1.12], xl: ["كبير جداً", 1.25] };
+function applyLook() {
+    const f = FONT_SIZES[lsGet("sx_font")] || FONT_SIZES.m, root = document.documentElement;
+    root.style.setProperty("--k", f[1]);
+    root.dataset.density = lsGet("sx_density") === "compact" ? "compact" : "normal";
+}
+applyLook();
+function lookCard() {
+    const f = FONT_SIZES[lsGet("sx_font")] ? lsGet("sx_font") : "m", d = lsGet("sx_density") === "compact" ? "compact" : "normal";
+    const seg = function (key, list, on) { return '<div class="seg">' + list.map(function (o) { return '<button type="button" data-look="' + key + ":" + o[0] + '" aria-pressed="' + (o[0] === on) + '" class="' + (o[0] === on ? "on" : "") + '">' + o[1] + "</button>"; }).join("") + "</div>"; };
+    return '<div class="card" id="lookCard"><h3>مظهر هذا الجهاز</h3><div class="grid g2"><div class="field"><span>حجم الخط</span>' + seg("sx_font", Object.keys(FONT_SIZES).map(function (k) { return [k, FONT_SIZES[k][0]]; }), f) + '</div><div class="field"><span>كثافة الجداول</span>' + seg("sx_density", [["normal", "مريحة"], ["compact", "مضغوطة"]], d) + "</div></div></div>";
+}
+document.addEventListener("click", function (e) {
+    const b = e.target.closest("[data-look]");
+    if (!b) return;
+    const p = b.dataset.look.split(":");
+    lsSet(p[0], p[1]); applyLook();
+    $$("button", b.parentElement).forEach(function (x) { x.classList.toggle("on", x === b); x.setAttribute("aria-pressed", String(x === b)); });
+});
+
+/* =========================================================
+   سجل تغيّر الأسعار: سجلات pricelog مستقلة لا يقرؤها الدفتر
+   ========================================================= */
+function priceLogOf(changes, latest) {
+    return changes.map(function (r) {
+        const old = latest.get(r.id), had = old && !old.deleted;
+        return { id: uid("pl"), type: "pricelog", pair: r.pair, buy: r.buy, sell: r.sell, oldBuy: had ? old.buy : "", oldSell: had ? old.sell : "", at: nowISO() };
+    });
+}
+function priceLogCard() {
+    const all = byType("pricelog").sort(function (a, b) { return a.at < b.at ? -1 : a.at > b.at ? 1 : 0; });
+    const keys = uiPairs(S).map(function (p) { return p.key; });
+    const pair = keys.indexOf(ui.plPair) >= 0 ? ui.plPair : (all.length && keys.indexOf(all[all.length - 1].pair) >= 0 ? all[all.length - 1].pair : keys[0]);
+    const list = all.filter(function (r) { return r.pair === pair; });
+    const move = function (now, old) { if (!E.parse(old)) return '<b class="num">' + fmtTrim(now) + "</b>"; const d = E.dec(now).minus(old); return '<b class="num">' + fmtTrim(now) + "</b>" + (d.isZero() ? "" : ' <small class="muted num">' + (d.gt(0) ? "▲ " : "▼ ") + fmtTrim(d.abs()) + "</small>"); };
+    return '<details class="card" id="plBox"' + (ui.plOpen ? " open" : "") + '><summary><i class="ti ti-chart-line"></i>سجل تغيّر الأسعار <small class="muted">' + (all.length ? all.length + " تغيير" : "يبدأ من أول تعديل") + '</small></summary><div style="margin-top:14px"><div class="seg">' + keys.map(function (k) { return '<button type="button" data-pl="' + esc(k) + '" class="ltr ' + (k === pair ? "on" : "") + '">' + esc(k) + "</button>"; }).join("") + "</div>" +
+        (list.length ? priceLine(list) + '<div class="table-wrap" style="margin-top:12px"><table><thead><tr><th>الوقت</th><th>الشراء</th><th>البيع</th><th>بواسطة</th></tr></thead><tbody>' + list.slice(-60).reverse().map(function (r) {
+            return '<tr data-rec="' + esc(r.id) + '"><td>' + esc(fmtDateTime(r.at)) + "</td><td>" + move(r.buy, r.oldBuy) + "</td><td>" + move(r.sell, r.oldSell) + "</td><td>" + esc(r.createdBy || "") + "</td></tr>";
+        }).join("") + "</tbody></table></div>" : '<p class="empty">لم يتغير سعر هذا الزوج منذ بدء التسجيل.</p>') + "</div></details>";
+}
+/* خط مدرّج: السعر ثابت حتى التغيير التالي. متصل للشراء ومتقطع للبيع */
+function priceLine(list) {
+    const pts = list.slice(-60), first = pts[0], t = function (r) { return Date.parse(r.at); };
+    const rows = (E.parse(first.oldBuy) ? [{ t: t(first) - 36e5, buy: first.oldBuy, sell: first.oldSell }] : []).concat(pts.map(function (r) { return { t: t(r), buy: r.buy, sell: r.sell }; }));
+    rows.push({ t: Math.max(Date.now(), rows[rows.length - 1].t + 36e5), buy: rows[rows.length - 1].buy, sell: rows[rows.length - 1].sell });
+    const W = window.innerWidth <= 640 ? 340 : 900, H = 170, L = 8, R = 74, T = 18, B = 24;
+    const vals = rows.reduce(function (a, r) { return a.concat(numOut(r.buy, 8), numOut(r.sell, 8)); }, []), lo = Math.min.apply(null, vals), hi = Math.max.apply(null, vals), span = hi - lo || 1;
+    const x = function (v) { return L + (v - rows[0].t) / (rows[rows.length - 1].t - rows[0].t) * (W - L - R); }, y = function (v) { return T + (hi - v) / span * (H - T - B); };
+    const path = function (k) { return rows.map(function (r, i) { const yy = y(numOut(r[k], 8)).toFixed(1); return i ? "H" + x(r.t).toFixed(1) + "V" + yy : "M" + x(r.t).toFixed(1) + " " + yy; }).join(""); };
+    const end = rows[rows.length - 1]; let yb = y(numOut(end.buy, 8)), ys = y(numOut(end.sell, 8));
+    if (yb - ys < 14) { yb = Math.min(yb + 7, H - B); ys = yb - 14; }
+    return '<svg class="chart price-line" viewBox="0 0 ' + W + " " + H + '" role="img" aria-label="' + esc("حركة السعر: الشراء من " + fmtTrim(rows[0].buy) + " إلى " + fmtTrim(end.buy) + "، والبيع من " + fmtTrim(rows[0].sell) + " إلى " + fmtTrim(end.sell)) + '"><path class="l-buy" d="' + path("buy") + '"/><path class="l-sell" d="' + path("sell") + '"/>' +
+        '<text x="' + (W - R + 8) + '" y="' + (yb + 4) + '">' + esc(fmtTrim(end.buy)) + '</text><text x="' + (W - R + 8) + '" y="' + (ys + 4) + '">' + esc(fmtTrim(end.sell)) + '</text><text x="' + L + '" y="' + (H - 6) + '">' + esc(fmtDay(E.dayOf(rows[0].t, S.timeZone, 0))) + '</text><text x="' + (W - R) + '" y="' + (H - 6) + '" text-anchor="end">الآن</text></svg>' +
+        '<div class="legend"><span><i class="k-buy"></i>الشراء</span><span><i class="k-sell"></i>البيع</span></div>';
+}
+
+/* =========================================================
+   لوحة الأسعار للزبائن: أسعار فقط، بلا ربح ولا تكلفة ولا رصيد
+   ========================================================= */
+function boardData() {
+    const rows = uiPairs(S).filter(function (p) { return S.rates[p.key]; }).map(function (p) {
+        const r = S.rates[p.key], name = function (c) { const i = E.curInfo(S, c); return i ? i.name : c; };
+        return { title: name(p.base), sub: "مقابل " + name(p.quote), code: p.base, pair: p.key, buy: fmtTrim(r.buy), sell: fmtTrim(r.sell), at: r.updatedAt || "" };
+    });
+    return { shop: S.shopName || "محل الصرافة", rows: rows, at: rows.reduce(function (m, r) { return r.at > m ? r.at : m; }, "") };
+}
+function openBoard() {
+    if ($("#board") || !boardData().rows.length) { if (!$("#board")) toast("لا توجد أسعار محفوظة بعد. أدخلها من «أسعار الصرف».", "warn"); return; }
+    const opener = document.activeElement, el = document.createElement("div");
+    el.id = "board"; el.className = "board"; el.setAttribute("role", "dialog"); el.setAttribute("aria-modal", "true"); el.setAttribute("aria-label", "لوحة الأسعار"); el.tabIndex = -1;
+    document.body.appendChild(el);
+    $("#app").inert = true;
+    let lock = null;
+    const awake = function () { if (navigator.wakeLock && !document.hidden) navigator.wakeLock.request("screen").then(function (l) { lock = l; if (!el.isConnected) l.release(); }).catch(function () { /* تبقى الشاشة بإعداد الجهاز */ }); };
+    const close = function () {
+        if (!el.isConnected) return;
+        el.remove(); $("#app").inert = false;
+        document.removeEventListener("keydown", key); document.removeEventListener("visibilitychange", awake); document.removeEventListener("fullscreenchange", full);
+        if (lock) lock.release().catch(function () { /* */ });
+        if (document.fullscreenElement) document.exitFullscreen().catch(function () { /* */ });
+        if (opener && opener.isConnected) opener.focus();
+    };
+    let was = false;
+    const full = function () { if (document.fullscreenElement) was = true; else if (was) close(); };
+    const key = function (e) {
+        if (e.key === "Escape") { close(); return; }
+        if (e.key !== "Tab") return;
+        const b = $$("button", el), i = b.indexOf(document.activeElement);
+        e.preventDefault(); b[(i + (e.shiftKey ? b.length - 1 : 1) + (i < 0 && e.shiftKey ? 1 : 0)) % b.length].focus();
+    };
+    el.addEventListener("click", function (e) {
+        if (e.target.closest('[data-board="close"]')) close();
+        if (e.target.closest('[data-board="share"]')) shareBoard();
+    });
+    document.addEventListener("keydown", key); document.addEventListener("visibilitychange", awake); document.addEventListener("fullscreenchange", full);
+    renderBoard(); el.focus(); awake();
+    if (el.requestFullscreen) el.requestFullscreen().catch(function () { /* تبقى ملء الصفحة */ });
+}
+/* تتحدث وحدها حين تتغير الأسعار من هذا الجهاز أو غيره */
+function renderBoard() {
+    const el = $("#board");
+    if (!el) return;
+    const d = boardData(), html = '<header>' + sealSVG() + "<div><h2>" + esc(d.shop) + "</h2><p>أسعار الصرف</p></div></header>" +
+        '<div class="board-table" role="table" aria-label="أسعار الصرف"><div class="board-row head" role="row"><span role="columnheader">العملة</span><span role="columnheader">شراء</span><span role="columnheader">بيع</span></div>' +
+        d.rows.map(function (r) { return '<div class="board-row t-' + esc(r.code) + '" role="row"><span role="cell"><b>' + esc(r.title) + "</b><small>" + esc(r.sub) + '</small></span><span role="cell" class="num">' + esc(r.buy) + '</span><span role="cell" class="num">' + esc(r.sell) + "</span></div>"; }).join("") + "</div>" +
+        "<footer><p>آخر تحديث " + esc(fmtDateTime(d.at)) + '</p><div class="row"><button type="button" class="btn" data-board="share"><i class="ti ti-share" aria-hidden="true"></i>مشاركة كصورة</button><button type="button" class="btn" data-board="close"><i class="ti ti-x" aria-hidden="true"></i>إغلاق</button></div></footer>';
+    if (el.dataset.h === html) return;
+    const f = document.activeElement && document.activeElement.dataset.board;
+    el.dataset.h = html; el.innerHTML = html;
+    if (f) $('[data-board="' + f + '"]', el).focus();
+}
+async function boardImage() {
+    const d = boardData(), W = 1080, rowH = 190, H = 420 + d.rows.length * rowH + 110, cv = document.createElement("canvas"), c = cv.getContext("2d");
+    const font = getComputedStyle(document.body).fontFamily;
+    cv.width = W; cv.height = H;
+    if (document.fonts) await Promise.all(["700 60px ", "400 34px "].map(function (f) { return document.fonts.load(f + font, "أسعار 0123"); })).catch(function () { /* خط الجهاز */ });
+    const g = c.createLinearGradient(0, 0, W, H); g.addColorStop(0, "#2a2633"); g.addColorStop(0.7, "#17151c"); c.fillStyle = g; c.fillRect(0, 0, W, H);
+    c.textBaseline = "middle";
+    const text = function (s, x, y, size, color, bold, align, dir) { c.direction = dir || "rtl"; c.textAlign = align; c.fillStyle = color; c.font = (bold ? 700 : 400) + " " + size + "px " + font; while (size > 24 && c.measureText(s).width > (align === "center" && x === W / 2 ? W - 120 : 400)) { size -= 2; c.font = (bold ? 700 : 400) + " " + size + "px " + font; } c.fillText(s, x, y); };
+    text(d.shop, W / 2, 100, 64, "#f6f3f0", true, "center"); text("أسعار الصرف", W / 2, 180, 38, "#e6c99b", false, "center");
+    text("شراء", 480, 300, 36, "#b3adbb", false, "center"); text("بيع", 190, 300, 36, "#b3adbb", false, "center");
+    d.rows.forEach(function (r, i) {
+        const y = 420 + i * rowH;
+        c.strokeStyle = "rgba(235,228,245,0.16)"; c.lineWidth = 2; c.beginPath(); c.moveTo(60, y - 78); c.lineTo(W - 60, y - 78); c.stroke();
+        text(r.title, W - 60, y - 8, 44, "#f6f3f0", true, "right"); text(r.sub, W - 60, y + 46, 30, "#b3adbb", false, "right");
+        text(r.buy, 480, y + 10, 62, "#f6f3f0", true, "center", "ltr"); text(r.sell, 190, y + 10, 62, "#f6f3f0", true, "center", "ltr");
+    });
+    text("آخر تحديث " + fmtDateTime(d.at).replace(/<[^>]+>/g, ""), W / 2, H - 60, 32, "#b3adbb", false, "center");
+    return new Promise(function (ok, no) { cv.toBlob(function (b) { if (b) ok(b); else no(new Error("تعذر رسم الصورة")); }, "image/png"); });
+}
+async function shareBoard() {
+    try {
+        const blob = await boardImage(), file = new File([blob], "prices-" + clockDay() + ".png", { type: "image/png" });
+        if (navigator.canShare && navigator.canShare({ files: [file] })) {
+            try { await navigator.share({ files: [file], title: "أسعار الصرف" }); return; }
+            catch (e) { if (e && e.name === "AbortError") return; }
+        }
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(blob); a.download = file.name; document.body.appendChild(a); a.click();
+        setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+        toast("نُزّلت صورة الأسعار. أرسلها للزبون من التنزيلات.", "ok");
+    } catch (e) { toast("تعذر إنشاء الصورة: " + failText(e), "bad"); }
+}
+
+/* =========================================================
+   رسم الأرباح التفاعلي: تلميح باللمس والفأرة والأسهم، ومقارنة بالفترة السابقة، وعرض كجدول
+   الأرقام من E.realized وليرة العمليات نفسها، لا تُحسب بطريقة ثانية
+   ========================================================= */
+function activityData(p) {
+    const today = openDay(), one = function (label, short, t) { return { label: label, short: short, usd: E.realized(t), syp: t.sypEquivalent, count: t.count }; }, list = [];
+    let from, prevFrom, prevTo;
+    if (p === "365") {
+        const ym = function (i) { const d = new Date(today.slice(0, 7) + "-01T00:00:00Z"); d.setUTCMonth(d.getUTCMonth() - i); return d.toISOString().slice(0, 7); };
+        for (let i = 11; i >= 0; i--) { const m = ym(i); list.push(one(monthName(m), m.slice(5), sumDays(function (k) { return k.slice(0, 7) === m; }))); }
+        from = ym(11) + "-01"; prevFrom = ym(23) + "-01"; prevTo = E.addDays(from, -1);
+    } else {
+        const n = Number(p);
+        for (let i = n - 1; i >= 0; i--) { const d = E.addDays(today, -i); list.push(one(fmtDay(d), d.slice(8) + "/" + d.slice(5, 7), ST.days[d] || E.emptyDay(d))); }
+        from = E.addDays(today, 1 - n); prevFrom = E.addDays(from, -n); prevTo = E.addDays(from, -1);
+    }
+    const now = sumDays(function (k) { return k >= from && k <= (p === "365" ? today.slice(0, 7) + "-31" : today); }), prev = sumDays(function (k) { return k >= prevFrom && k <= prevTo; });
+    const a = E.realized(now), b = E.realized(prev);
+    return { list: list, now: now, change: b.gt(0) ? a.minus(b).div(b).times(100) : null };
+}
+const ACT_PERIODS = { 30: ["شهر", "الـ 30 يوماً السابقة"], 90: ["3 أشهر", "الـ 90 يوماً السابقة"], 365: ["سنة", "السنة السابقة"] };
+function activityHTML() {
+    const p = ACT_PERIODS[ui.actP] ? ui.actP : "30", d = activityData(p), list = d.list, n = list.length;
+    const W = window.innerWidth <= 640 ? 340 : 1200, H = window.innerWidth <= 640 ? 190 : 240, pad = 26, vals = list.map(function (x) { return numOut(x.usd); });
+    let max = Math.max.apply(null, vals.concat(0)), min = Math.min.apply(null, vals.concat(0));
+    if (max === min) max = min + 1;
+    const y = function (v) { return pad + (max - v) / (max - min) * (H - pad * 2); }, bw = (W - pad * 2) / n, w = Math.max(Math.min(bw - 2, 40), 1.5);
+    const every = Math.ceil(n / (W < 400 ? 6 : 12));
+    const chart = '<div class="act-plot" id="actPlot" tabindex="0" role="group" aria-label="رسم الأرباح. استخدم السهمين للتنقل بين القيم."><svg class="chart" viewBox="0 0 ' + W + " " + H + '" aria-hidden="true"><line class="axis" x1="' + pad + '" x2="' + (W - pad) + '" y1="' + y(0) + '" y2="' + y(0) + '"/>' + list.map(function (x, i) {
+        const v = vals[i], top = Math.min(y(v), y(0)), h = Math.max(Math.abs(y(v) - y(0)), v ? 1 : 0), left = pad + i * bw;
+        return '<rect class="act-bar" data-i="' + i + '" x="' + (left + (bw - w) / 2).toFixed(1) + '" y="' + top.toFixed(1) + '" width="' + w.toFixed(1) + '" height="' + h.toFixed(1) + '" rx="' + Math.min(4, w / 2).toFixed(1) + '" fill="' + (v >= 0 ? "var(--success)" : "var(--danger)") + '"/>' +
+            ((n - 1 - i) % every === 0 ? '<text x="' + (left + bw / 2).toFixed(1) + '" y="' + (H - 6) + '" text-anchor="middle">' + esc(x.short) + "</text>" : "");
+    }).join("") + '<text x="2" y="14">' + esc(fmt(max, 2)) + " $</text>" + (min < 0 ? '<text x="2" y="' + (H - pad) + '">' + esc(fmt(min, 2)) + " $</text>" : "") + '</svg><div class="act-tip" id="actTip" role="status" hidden></div></div>';
+    const table = '<div class="table-wrap act-table"><table><thead><tr><th>' + (p === "365" ? "الشهر" : "اليوم") + "</th><th>صافي الربح</th><th>العمليات</th></tr></thead><tbody>" + (list.filter(function (x) { return x.count || !x.usd.isZero(); }).reverse().map(function (x) { return "<tr><td>" + esc(x.label) + "</td><td>" + moneyBoth(x.usd, x.syp) + '</td><td class="num">' + x.count + "</td></tr>"; }).join("") || '<tr><td colspan="3" class="empty">لا أرباح في هذه الفترة</td></tr>') + "</tbody></table></div>";
+    return '<div class="act-head"><div><h3>حركة الأرباح</h3><div class="act-total">' + moneyBoth(E.realized(d.now), d.now.sypEquivalent) + "</div>" +
+        (d.change ? '<p class="small"><b class="' + cls(d.change) + '">' + (d.change.gt(0) ? "▲ " : d.change.lt(0) ? "▼ " : "") + '<span class="num">' + fmt(d.change.abs(), 1) + "%</span></b> عن " + ACT_PERIODS[p][1] + "</p>" : '<p class="small muted">لا أرباح في ' + ACT_PERIODS[p][1] + " للمقارنة</p>") + "</div>" +
+        '<div class="row"><div class="seg" role="group" aria-label="الفترة">' + ["30", "90", "365"].map(function (k) { return '<button type="button" data-act-p="' + k + '" aria-pressed="' + (k === p) + '" class="' + (k === p ? "on" : "") + '">' + ACT_PERIODS[k][0] + "</button>"; }).join("") + '</div><button type="button" class="btn sm" data-act-t="1"><i class="ti ti-' + (ui.actTable ? "chart-bar" : "table") + '" aria-hidden="true"></i>' + (ui.actTable ? "عرض كرسم" : "عرض كجدول") + "</button></div></div>" + (ui.actTable ? table : chart);
+}
+function bindActivity(card) {
+    const draw = function (focus) { card.innerHTML = activityHTML(); wire(); if (focus) { const f = $(focus, card); if (f) f.focus(); } };
+    function wire() {
+        $$("[data-act-p]", card).forEach(function (b) { b.addEventListener("click", function () { ui.actP = b.dataset.actP; draw('[data-act-p="' + ui.actP + '"]'); }); });
+        $("[data-act-t]", card).addEventListener("click", function () { ui.actTable = !ui.actTable; draw("[data-act-t]"); });
+        const plot = $("#actPlot", card);
+        if (!plot) return;
+        const list = activityData(ACT_PERIODS[ui.actP] ? ui.actP : "30").list, bars = $$(".act-bar", plot), tip = $("#actTip", plot), svg = $("svg", plot);
+        let at = -1;
+        const show = function (i) {
+            if (i < 0 || i >= list.length) return;
+            if (at !== i) {
+                bars.forEach(function (b, j) { b.classList.toggle("on", j === i); });
+                at = i; const x = list[i];
+                tip.innerHTML = "<b>" + moneyBoth(x.usd, x.syp) + "</b><small>" + esc(x.label) + " · " + x.count + " عملية</small>";
+                tip.hidden = false; plot.classList.add("picking");
+            }
+            const box = plot.getBoundingClientRect(), r = bars[i].getBoundingClientRect(), half = tip.offsetWidth / 2;
+            tip.style.left = Math.min(Math.max(r.left - box.left + r.width / 2, half), box.width - half) + "px";
+        };
+        const hide = function () { at = -1; tip.hidden = true; plot.classList.remove("picking"); bars.forEach(function (b) { b.classList.remove("on"); }); };
+        const from = function (e) { const r = svg.getBoundingClientRect(), vb = svg.viewBox.baseVal.width, x = (e.clientX - r.left) / r.width * vb; show(Math.min(Math.max(Math.floor((x - 26) / ((vb - 52) / list.length)), 0), list.length - 1)); };
+        plot.addEventListener("pointermove", from); plot.addEventListener("pointerdown", from);
+        plot.addEventListener("pointerleave", function (e) { if (e.pointerType === "mouse") hide(); });
+        plot.addEventListener("focus", function () { if (at < 0 && plot.matches(":focus-visible")) show(list.length - 1); }); plot.addEventListener("blur", hide);
+        plot.addEventListener("keydown", function (e) {
+            const step = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
+            if (step) { e.preventDefault(); show(Math.min(Math.max((at < 0 ? list.length : at) + step, 0), list.length - 1)); }
+            if (e.key === "Home" || e.key === "End") { e.preventDefault(); show(e.key === "Home" ? 0 : list.length - 1); }
+            if (e.key === "Escape") hide();
+        });
+    }
+    wire();
+}
+
+/* =========================================================
+   الجرد بالفئات النقدية: عدد الأوراق × الفئة
+   ========================================================= */
+const DEFAULT_NOTES = { SYP: [500, 200, 100, 50, 25, 10], USD: [100, 50, 20, 10, 5, 2, 1], TRY: [200, 100, 50, 20, 10, 5] };
+function notesOf(s, code) { const own = (s.denoms || {})[code]; return Array.isArray(own) && own.length ? own : (DEFAULT_NOTES[code] || []).map(String); }
+/* نص الإعدادات ← قائمة فئات، أو null إن كان فيها ما ليس رقماً */
+function parseNotes(text) {
+    const parts = String(text || "").split(/[\s،;؛]+/).filter(Boolean), out = [];
+    for (const p of parts) { const n = E.parse(p); if (!n || n.lte(0)) return null; if (out.indexOf(n.toFixed()) < 0) out.push(n.toFixed()); }
+    return out.sort(function (a, b) { return Number(b) - Number(a); });
+}
+function notesPanel() {
+    const cn = ui.countNotes || (ui.countNotes = {});
+    return revealHTML("cnBox", "عدّ بالفئات النقدية", '<p class="muted small">اكتب عدد الأوراق من كل فئة، والمجموع ينتقل وحده إلى «الرصيد الفعلي». تُضبط الفئات من الإعدادات.</p><div class="grid g3">' + curs(S).map(function (c) {
+        const notes = notesOf(S, c.code);
+        return '<div class="notes t-' + esc(c.code) + '"><h4>' + esc(c.name) + "</h4>" + (notes.length ? notes.map(function (n) {
+            return '<label><span class="num">' + fmtTrim(n) + ' ×</span><input class="num-in" inputmode="numeric" data-note="' + esc(c.code) + "|" + esc(n) + '" value="' + esc((cn[c.code] || {})[n] || "") + '" aria-label="عدد أوراق ' + esc(fmtTrim(n) + " " + c.name) + '"></label>';
+        }).join("") : '<p class="muted small">لا توجد فئات لهذه العملة.</p>') + '<p class="notes-sum">المجموع <b data-notesum="' + esc(c.code) + '">—</b></p></div>';
+    }).join("") + "</div>", Object.keys(cn).length > 0);
+}
+/* مجموع فئات عملة: null إن لم يُكتب عدد، وNaN نصياً إن كان عدد غير صحيح */
+function notesTotal(code) {
+    const m = (ui.countNotes || {})[code] || {}; let t = null;
+    for (const n of Object.keys(m)) { const v = String(m[n]).trim(); if (!v) continue; const k = E.parse(v); if (!k || k.lt(0) || !k.isInteger()) return "bad"; t = (t || E.ZERO).plus(k.times(n)); }
+    return t;
+}
+
+/* =========================================================
    التشغيل
    ========================================================= */
 function enterApp() {
@@ -3859,6 +4505,7 @@ function enterApp() {
     go(lsGet("sx_section") || "dashboard");
     setTimeout(enforcePassword, 300);
     autoCloseTick();
+    setTimeout(tgRetry, 4000);
 }
 /* الشعار الموحّد: مربع حبر وسهما التبديل وعملة ذهبية «تمّ» */
 function sealSVG(extraClass) {
@@ -3907,12 +4554,15 @@ async function init() {
         const sm = await DB.get("meta", "sync");
         if (sm) syncMeta = Object.assign(syncMeta, sm);
         if (!syncMeta.dirty) syncMeta.dirty = {};
+        const bf = await DB.get("meta", "backupFolder").catch(function () { return null; });
+        bkFolder = (bf && bf.handle) || null;
     } catch (e) {
+        $("#boot").classList.add("failed");
         $("#bootMsg").innerHTML = '<span class="neg">تعذر فتح قاعدة البيانات المحلية: ' + esc(e.message || e) + "</span><br>لم يُحذف أي شيء. جرّب متصفحاً آخر أو أغلق التبويبات الأخرى.";
         return;
     }
     try { recompute(); }
-    catch (e) { console.error(e); $("#bootMsg").textContent = "خطأ في قراءة البيانات: " + e.message; return; }
+    catch (e) { console.error(e); $("#boot").classList.add("failed"); $("#bootMsg").textContent = "خطأ في قراءة البيانات: " + e.message; return; }
     if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(function () {});
 
     $("#loginForm").addEventListener("submit", async function (e) {
@@ -3929,6 +4579,7 @@ async function init() {
     });
     $("#themeBtn").addEventListener("click", toggleTheme);
     $("#syncBadge").addEventListener("click", showSyncInfo);
+    $("#searchBtn").addEventListener("click", openSearch);
     $("#backBtn").addEventListener("click", function () { go("more"); });
     $$("#tabbar [data-sec]").forEach(function (b) { b.addEventListener("click", function () { go(b.dataset.sec); }); });
 
@@ -3942,7 +4593,7 @@ async function init() {
             renderSoft();
         } catch (e) { console.warn(e); }
     };
-    window.addEventListener("online", function () { fbResume(); renderSyncUI(); });
+    window.addEventListener("online", function () { fbResume(); tgRetry(); renderSyncUI(); });
     window.addEventListener("offline", renderSyncUI);
     document.addEventListener("visibilitychange", function () { if (!document.hidden) { autoCloseTick(); fbResume(); } });
 
