@@ -406,7 +406,7 @@ const after = await state(pa);
 check("البيانات محفوظة بعد إعادة فتح المتصفح", JSON.stringify(before) === JSON.stringify(after));
 
 /* ---------- النسخ الاحتياطي ---------- */
-await nav(pa, "settings");
+await nav(pa, "settings"); await pa.click('[data-stab="backup"]');
 const [bk] = await Promise.all([pa.waitForEvent("download"), pa.click('[data-act="backup"]')]);
 const backupFile = await bk.path();
 const backup = JSON.parse(fs.readFileSync(backupFile, "utf8"));
@@ -418,7 +418,7 @@ const badMsg = await pa.evaluate(async function (txt) { return validateBackup(JS
 check("استعادة ملف غير صالح تُرفض", !!badMsg, badMsg);
 
 /* ---------- جوالان بالحساب نفسه في الوقت نفسه ---------- */
-await pa.click('[data-sync="enable"]');
+await pa.click('[data-stab="sync"]'); await pa.click('[data-sync="enable"]');
 await pa.waitForFunction(function () { return fb.status === "online"; });
 await pa.waitForFunction(function () { return Object.keys(syncMeta.dirty).length === 0; }, null, { timeout: 8000 });
 check("الجوال الأول رفع بياناته", Object.keys(store.exchange || {}).length >= records_count());
@@ -468,8 +468,8 @@ check("تبويب آخر يتحدث تلقائياً", true);
 /* ================= اختبارات إصلاحات مراجعة 17/11/2026 ================= */
 
 /* B04: تعديل حقلين مختلفين من تبويبين يحتفظ بكليهما */
-await nav(pa, "settings");
-await tab2.evaluate(function () { go("settings"); });
+await nav(pa, "settings"); await pa.click('[data-stab="general"]');
+await tab2.evaluate(function () { openSettings("accounting"); });
 await tab2.waitForSelector("#stRound");
 await pa.fill("#stShop", "NEW SHOP");
 await pa.click('[data-act="save-settings"]');
@@ -480,11 +480,11 @@ await tab2.waitForFunction(function () { return settingsRec().rounding === "down
 await pa.waitForFunction(function () { return settingsRec().rounding === "down"; }, null, { timeout: 5000 });
 check("B04: حفظ نسخة إعدادات قديمة لا يمسح تعديل تبويب آخر", await pa.evaluate(function () { return settingsRec().shopName === "NEW SHOP" && settingsRec().rounding === "down"; }));
 /* B04: تعديل الحقل نفسه بعد أن غيّره تبويب آخر يُرفض بتنبيه */
-await tab2.evaluate(function () { go("settings"); });
+await tab2.evaluate(function () { openSettings("general"); });
 await tab2.waitForSelector("#stShop");
 await tab2.fill("#stShop", "SHOP B");
 await tab2.click(".page-title h2");
-await pa.evaluate(function () { go("settings"); });
+await pa.evaluate(function () { openSettings("general"); });
 await pa.fill("#stShop", "SHOP A");
 await pa.click('[data-act="save-settings"]');
 await tab2.waitForFunction(function () { return settingsRec().shopName === "SHOP A"; }, null, { timeout: 5000 });
@@ -495,7 +495,7 @@ check("B04: تعديل الحقل نفسه من نسخة قديمة يكشف ا�
 await tab2.close();
 
 /* B05: رمز عملة لها رصيد افتتاحي مقفل، ومحاولة تغييره تُرفض */
-await pa.evaluate(function () { go("settings"); });
+await pa.evaluate(function () { openSettings("currencies"); });
 check("B05: حقل رمز عملة لها بيانات للقراءة فقط", await pa.evaluate(function () { return document.querySelector('[data-sc="code"][data-i="2"]').readOnly; }));
 await pa.evaluate(function () { const el = document.querySelector('[data-sc="code"][data-i="2"]'); el.readOnly = false; el.value = "GBP"; el.dispatchEvent(new Event("input")); });
 await pa.click('[data-act="save-settings"]');
@@ -552,7 +552,7 @@ await pa.fill("#cbReason", "اختبار فشل الرفع");
 await pa.click('[data-act="cash-save"]');
 await modalOk(pa);
 await pa.waitForFunction(function () { return byType("cash").some(function (r) { return r.reason === "اختبار فشل الرفع"; }); });
-await nav(pa, "settings");
+await nav(pa, "settings"); await pa.click('[data-stab="sync"]');
 await pa.waitForSelector('[data-sync="now"]');
 await pa.click('[data-sync="now"]');
 await pa.waitForTimeout(400);

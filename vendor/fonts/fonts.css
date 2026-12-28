@@ -5,6 +5,7 @@
 @font-face { font-family: "Readex Pro"; font-weight: 160 700; font-display: swap; src: url("readex-lx.woff2") format("woff2"); unicode-range: U+0100-02BA,U+20A0-20AB,U+20AD-20C0,U+2113; }
 @font-face { font-family: "tabler-icons"; font-weight: 400; src: url("tabler.woff2") format("woff2"); }
 .ti { font-family: "tabler-icons" !important; font-style: normal; font-weight: normal !important; font-variant: normal; text-transform: none; line-height: 1; -webkit-font-smoothing: antialiased; }
+.ti-adjustments-horizontal::before { content: "\ec38"; }
 .ti-alert-circle::before { content: "\ea05"; }
 .ti-alert-triangle::before { content: "\ea06"; }
 .ti-arrow-back-up::before { content: "\eb77"; }
@@ -16,6 +17,7 @@
 .ti-badge::before { content: "\efc2"; }
 .ti-blur::before { content: "\ef8c"; }
 .ti-brand-telegram::before { content: "\ec26"; }
+.ti-calculator::before { content: "\eb80"; }
 .ti-calendar::before { content: "\ea53"; }
 .ti-cancel::before { content: "\ff11"; }
 .ti-cash::before { content: "\ea55"; }
@@ -38,7 +40,9 @@
 .ti-cloud-off::before { content: "\ed3e"; }
 .ti-cloud-upload::before { content: "\ea75"; }
 .ti-code::before { content: "\ea77"; }
+.ti-coins::before { content: "\f65d"; }
 .ti-dashboard::before { content: "\ea87"; }
+.ti-database::before { content: "\ea88"; }
 .ti-decimal::before { content: "\fa26"; }
 .ti-device-floppy::before { content: "\eb62"; }
 .ti-device-mobile::before { content: "\ea8a"; }
@@ -94,4 +98,5 @@
 .ti-triangle::before { content: "\eb44"; }
 .ti-user::before { content: "\eb4d"; }
 .ti-user-shield::before { content: "\f7d0"; }
+.ti-users::before { content: "\ebf2"; }
 .ti-x::before { content: "\eb55"; }

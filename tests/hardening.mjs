@@ -92,7 +92,7 @@ const tests = {
     async decimals() {
         const p = await open(); await shop(p);
         const save = async function (v) {
-            await p.evaluate(function () { $("#toasts").innerHTML = ""; go("settings"); });
+            await p.evaluate(function () { $("#toasts").innerHTML = ""; openSettings("currencies"); });
             await p.fill('[data-sc="decimals"][data-i="2"]', v); await p.click('[data-act="save-settings"]'); await p.waitForSelector(".toast");
             return p.evaluate(function () { return S.currencies[2].decimals; });
         };
@@ -139,7 +139,7 @@ const tests = {
     async offline() {
         const context = await browser.newContext(); const p = await context.newPage();
         await p.goto(BASE); await p.evaluate(function () { return navigator.serviceWorker.ready; });
-        await p.waitForFunction(async function () { return (await caches.keys()).indexOf("smart-exchange-v8") >= 0 && !!navigator.serviceWorker.controller; });
+        await p.waitForFunction(async function () { return (await caches.keys()).indexOf("smart-exchange-v9") >= 0 && !!navigator.serviceWorker.controller; });
         await context.setOffline(true); await p.reload(); await p.waitForSelector("#loginScreen:not(.hidden)");
         check("النظام يفتح دون إنترنت بعد أول زيارة", true);
         const files = /FILES = (\[[\s\S]*?\]);/.exec(fs.readFileSync(path.join(ROOT, "sw.js"), "utf8"))[1];

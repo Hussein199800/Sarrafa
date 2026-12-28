@@ -59,6 +59,11 @@ Arabic (RTL) single-page web app for a currency-exchange shop. Plain HTML/CSS/JS
 - On ≤640 the theme button is hidden from the top bar (it stays in «المزيد» and settings) to make room for search.
 - After an async save use `renderSoft()`, not `render()`, when the user may already be typing (this was the cause of the flaky `profit-lira` test).
 
+## Settings tabs (user request 2026-12-28, v1.6.0)
+- `SETTINGS_TABS`: general, currencies, accounting (with closing), users, sync, backup. Idea from Work_1's «الإدارة» tabs, own look. Last tab per device in `sx_settings_tab`; tabs with `perm` are hidden from other roles.
+- All panels stay in the DOM and `showSettingsTab` only shows / hides, so drafts survive switching and one save button covers every tab. A field that is saved must match `SAVED_FIELDS`, or it gets no «unsaved» dot. Validation errors go through `wrong(tab, el, text)`, which opens the tab holding the field.
+- Open a specific tab with `openSettings("sync")`, never `go("settings")` + scroll.
+
 ## Domain decisions (by the user)
 - Currencies in display order: الليرة السورية الجديدة (SYP, display currency) → الدولار (USD, accounting base) → الليرة التركية (TRY).
 - **The euro was removed by the user (2026-12-23).** `RETIRED` in `script.js`: every screen lists currencies through `curs()` / `uiPairs()` / `uiS()`, never `E.enabledCurrencies` directly. Old EUR records and rates stay stored and are still replayed; a leftover EUR balance stays visible (with a notice, can only be delivered or zeroed) until it reaches zero.
@@ -112,4 +117,4 @@ Arabic (RTL) single-page web app for a currency-exchange shop. Plain HTML/CSS/JS
 - The user writes in Arabic; answer in Arabic.
 - Ask the user ONLY with the clickable question bar (AskUserQuestion), **in Arabic**, options with the recommended one first — never a numbered text list of questions.
 - Develop on the session branch, the user merges.
-- Verify: `node --check script.js`, `node tests/engine.test.js`, `node tests/smoke.mjs`, `node tests/hardening.mjs`, `node tests/profit-lira.mjs`, `node tests/phase1.mjs`, `node tests/phase34.mjs`, `node tests/compat.mjs` (a fake 1.3.0 backup must give identical numbers); for sync or rules changes also `EMU_DIR=… node tests/sync-emulator.mjs` (official Firestore emulator, setup in the file header).
+- Verify: `node --check script.js`, `node tests/engine.test.js`, `node tests/smoke.mjs`, `node tests/hardening.mjs`, `node tests/profit-lira.mjs`, `node tests/phase1.mjs`, `node tests/phase34.mjs`, `node tests/settings-tabs.mjs`, `node tests/compat.mjs` (a fake 1.3.0 backup must give identical numbers); for sync or rules changes also `EMU_DIR=… node tests/sync-emulator.mjs` (official Firestore emulator, setup in the file header).
