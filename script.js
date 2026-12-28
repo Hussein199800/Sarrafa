@@ -12,7 +12,7 @@
 
 const E = window.SXEngine;
 const D = E.Decimal;
-const APP_VERSION = "1.5.0";
+const APP_VERSION = "1.6.0";
 const DB_NAME = "smart_exchange";
 const DB_VERSION = 1;
 const BACKUP_FORMAT = "smart-exchange-backup";
@@ -982,7 +982,7 @@ function renderSetup(main) {
         const b = e.target.closest("[data-act]");
         if (!b) return;
         const act = b.dataset.act;
-        if (act === "s-sync") { go("settings"); setTimeout(function () { const el = $("#syncCard"); if (el) el.scrollIntoView(); }, 50); return; }
+        if (act === "s-sync") { openSettings("sync"); return; }
         if (act === "s-restore") { pickRestoreFile(); return; }
         if (act === "s-back") { d.step--; render(); return; }
         if (act === "s-next") {
@@ -1229,7 +1229,7 @@ function renderMore(main) {
         if (b.dataset.act === "theme") { toggleTheme(); renderMore(main); }
         if (b.dataset.act === "pw") changePassword(me.id);
         if (b.dataset.act === "board") openBoard();
-        if (b.dataset.act === "sync") { go("settings"); setTimeout(function () { const el = $("#syncCard"); if (el) el.scrollIntoView({ block: "start" }); }, 60); }
+        if (b.dataset.act === "sync") { openSettings("sync"); }
         if (b.dataset.act === "logout") { if (await confirmBox("تسجيل الخروج", "هل تريد تسجيل الخروج من هذا الجهاز؟ تبقى البيانات محفوظة.", "تسجيل الخروج", "edit", "logout")) logout(); }
     };
 }
@@ -2312,7 +2312,7 @@ function renderClose(main) {
         "</div>" +
         '<div class="card"><h3>إعدادات الإقفال</h3><div class="kv"><div>الوضع</div><div>' + (S.closeMode === "auto" ? "تلقائي" : "يدوي") + "</div><div>بداية اليوم المحاسبي</div><div>الساعة " + String(S.dayStartHour).padStart(2, "0") + ":00</div><div>المنطقة الزمنية</div><div class=\"ltr\">" + esc(S.timeZone) + "</div></div>" +
         '<p class="muted small">الإقفال التلقائي يعمل والمتصفح مفتوح عند حلول الوقت، وعند فتح النظام من جديد يُقفل الأيام الماضية غير المقفلة. لا يُعد مضموناً والمتصفح مغلق.</p>' +
-        '<button class="btn" data-go="settings">تغيير الإعدادات</button></div></div>' +
+        '<button class="btn" data-stab="accounting">تغيير الإعدادات</button></div></div>' +
         (stale.length ? '<div class="card"><h3>أيام تحتاج إعادة اعتماد</h3><p class="muted small">تغيّرت نتائج هذه الأيام بعد إقفالها بسبب تعديلات في أيام سابقة. تُعتمد بالترتيب الزمني.</p><div class="row">' + stale.map(function (d) { return '<span class="badge warn">' + fmtDay(d) + "</span>"; }).join("") +
             '<button class="btn success" data-act="reapprove"' + (allowed ? "" : " disabled") + '><i class="ti ti-check" aria-hidden="true"></i>' + "إعادة اعتماد بالترتيب</button></div></div>" : "") +
         (reopened.length ? '<div class="card"><h3>أيام معاد فتحها</h3><div class="table-wrap"><table><thead><tr><th>اليوم</th><th>سبب إعادة الفتح</th><th>بواسطة</th><th>النتيجة السابقة</th><th></th></tr></thead><tbody>' +
@@ -2325,6 +2325,7 @@ function renderClose(main) {
         '<p class="muted small">بعد إعادة الفتح يُسمح بتعديل عمليات اليوم، وتبقى نتيجة الإقفال السابقة محفوظة، ولا تُعرض النتائج المعدلة كمعتمدة حتى إعادة الإقفال.</p></div>';
 
     main.onclick = async function (e) {
+        if (e.target.closest("[data-stab]")) { openSettings("accounting"); return; }
         const g = e.target.closest("[data-go]");
         if (g) { go(g.dataset.go); return; }
         const rc = e.target.closest("[data-reclose]");
@@ -3127,6 +3128,45 @@ function curReferenced(code) {
     return found;
 }
 const TIMEZONES = ["Asia/Damascus", "Europe/Istanbul", "Asia/Beirut", "Asia/Amman", "Asia/Baghdad", "Asia/Riyadh", "Asia/Dubai", "Europe/Berlin", "UTC"];
+/* تبويبات الإعدادات (الفكرة من «الإدارة» في Work_1): آخر تبويب مفتوح يُحفظ على الجهاز، وتبويبات المدير لا تظهر لغيره */
+const SETTINGS_TABS = [
+    { id: "general", icon: "adjustments-horizontal", text: "عام", tone: "settings" },
+    { id: "currencies", icon: "coins", text: "العملات", tone: "rates", perm: "settings" },
+    { id: "accounting", icon: "calculator", text: "الحساب والإقفال", tone: "exchange", perm: "settings" },
+    { id: "users", icon: "users", text: "المستخدمون", tone: "pnl" },
+    { id: "sync", icon: "cloud", text: "المزامنة", tone: "log" },
+    { id: "backup", icon: "database", text: "النسخ والبيانات", tone: "close", perm: "backup" }
+];
+const SAVED_TABS = ["general", "currencies", "accounting"];
+const SAVED_FIELDS = "[data-sc], [data-ref], [data-notes], #stShop, #stCost, #stRound, #stVal, #stDev2, #stClose, #stHour, #stTz";
+function settingsTabs() { return SETTINGS_TABS.filter(function (t) { return !t.perm || can(t.perm); }); }
+function settingsTab() {
+    const last = lsGet("sx_settings_tab");
+    return settingsTabs().some(function (t) { return t.id === last; }) ? last : "general";
+}
+/* التنقل يُظهر ويُخفي فقط، دون إعادة رسم */
+function showSettingsTab(id, focus) {
+    if (!settingsTabs().some(function (t) { return t.id === id; })) return;
+    lsSet("sx_settings_tab", id);
+    $$("[data-stab]").forEach(function (b) {
+        const on = b.dataset.stab === id;
+        b.classList.toggle("on", on); b.setAttribute("aria-selected", String(on)); b.tabIndex = on ? 0 : -1;
+        if (on && focus) b.focus();
+    });
+    $$(".set-panel").forEach(function (p) { p.hidden = p.dataset.panel !== id; p.classList.toggle("in", !p.hidden); });
+    if ($("#setSave")) $("#setSave").hidden = SAVED_TABS.indexOf(id) < 0;
+}
+function openSettings(tab) { lsSet("sx_settings_tab", tab); go("settings"); }
+/* نقطة على كل تبويب فيه تعديل لم يُحفظ، واسمه بجانب زر الحفظ */
+function markSettingsDirty() {
+    const names = [];
+    $$("[data-stab]").forEach(function (b) {
+        const p = $("#sp-" + b.dataset.stab), dirty = !!p && $$(SAVED_FIELDS, p).some(function (el) { return !el.readOnly && !el.disabled && fieldChanged(el); });
+        b.classList.toggle("dirty", dirty);
+        if (dirty) names.push(b.textContent);
+    });
+    if ($("#setDirty")) $("#setDirty").textContent = names.length ? "تعديلات لم تُحفظ في: " + names.join("، ") : "";
+}
 function renderSettings(main) {
     const set = clone(settingsRec());
     /* نسخة الإعدادات عند فتح الصفحة: يُحفظ الفرق عنها فقط، وتبقى كما هي عند التحديث من تبويب/جهاز آخر
@@ -3135,10 +3175,25 @@ function renderSettings(main) {
     const opsExist = ledgerOps().length > 0;
     const isMgr = can("settings");
     const opening = records.get("opening");
+    const tabs = settingsTabs(), tab = settingsTab();
+    const panel = function (id, html) {
+        return tabs.some(function (t) { return t.id === id; }) ? '<section class="set-panel" role="tabpanel" id="sp-' + id + '" data-panel="' + id + '" aria-labelledby="st-' + id + '"' + (id === tab ? "" : " hidden") + ">" + html + "</section>" : "";
+    };
+    /* كل التبويبات في الصفحة معاً والمختار وحده ظاهر: لا يضيع ما كُتب عند التنقل، والحفظ واحد للجميع */
     main.innerHTML = pageHead("الإعدادات", "الإصدار " + APP_VERSION + " — رمز هذا الجهاز: " + esc(deviceCode())) +
-        (!isMgr ? '<div class="alert info">الإعدادات للمدير. يمكنك تغيير كلمة مرورك والوضع الليلي فقط.</div>' : "") +
+        '<div class="set-tabs" role="tablist" aria-label="أقسام الإعدادات">' + tabs.map(function (t) {
+            const on = t.id === tab;
+            return '<button type="button" role="tab" id="st-' + t.id + '" data-stab="' + t.id + '" aria-controls="sp-' + t.id + '" aria-selected="' + on + '" tabindex="' + (on ? 0 : -1) + '" class="' + (on ? "on" : "") + '"><i class="ti ti-' + t.icon + " s-" + t.tone + '" aria-hidden="true"></i><span>' + t.text + "</span></button>";
+        }).join("") + "</div>" +
+        (!isMgr ? '<div class="alert info">باقي الإعدادات للمدير. يمكنك هنا تغيير مظهر الجهاز وكلمة مرورك.</div>' : "") +
 
-        lookCard() +
+        panel("general", lookCard() +
+        '<div class="card"><h3>هذا الجهاز</h3>' +
+        '<label class="field" style="max-width:260px"><span>رمز هذا الجهاز (يظهر في أرقام العمليات)</span><input id="stDev" value="' + esc(deviceCode()) + '" maxlength="3" class="ltr"></label>' +
+        "</div>" +
+        (isMgr ? '<div class="card"><h3>المحل</h3><label class="field" style="max-width:420px"><span>اسم المحل (للطباعة ولوحة الأسعار)</span><input id="stShop" value="' + esc(set.shopName || "") + '"></label></div>' : "")) +
+
+        panel("currencies",
         /* العملات */
         (isMgr ? '<div class="card"><h3>إعدادات العملات</h3><p class="muted small">الدولار عملة القياس المحاسبي للأرباح، والليرة السورية الجديدة عملة العرض الأولى. ' + (opsExist ? "لا يمكن تغيير رموز العملات بعد بدء العمليات." : "") + "</p>" +
             '<div class="table-wrap"><table><thead><tr><th>مفعّلة</th><th>الاسم</th><th>الرمز</th><th>العلامة</th><th>المنازل العشرية</th><th>القوة في التسعير</th></tr></thead><tbody>' +
@@ -3155,32 +3210,36 @@ function renderSettings(main) {
                     '<td><input data-sc="strength" data-i="' + i + '" value="' + esc(c.strength) + '" class="num-in" style="width:70px"' + (locked || opsExist ? " readonly" : "") + ' aria-label="القوة في التسعير لـ ' + esc(c.name) + '"></td></tr>';
             }).join("") + "</tbody></table></div>" +
             '<p class="muted small">تعطيل عملة يخفيها من الواجهة والأزواج؛ لا يمكن تعطيل عملة لها رصيد. رمز العملة يُقفل بعد حفظ أي بيانات لها (ومنها الرصيد الافتتاحي) حتى لا يختفي رصيدها.</p></div>' : "") +
+        (isMgr ? '<div class="card"><h3>الفئات النقدية للجرد</h3><p class="muted small">افصل بين الفئات بمسافة. الفارغ يعيد الفئات الافتراضية.</p><div class="grid g3">' + set.currencies.filter(function (c) { return c.enabled && !isGone(c.code); }).map(function (c) {
+                return '<label class="field"><span>' + esc(c.name) + '</span><input class="ltr" data-notes="' + esc(c.code) + '" value="' + esc(notesOf(set, c.code).join(" ")) + '"></label>';
+            }).join("") + "</div>" + "</div>" : "") +
 
+        /* الصندوق الافتتاحي */
+        (isMgr && opening ? '<div class="card"><h3>الصندوق الافتتاحي</h3>' + (opsExist ? '<p class="muted small">بدأت العمليات: التعديل يتم عبر حركات «إدارة الصندوق» الموثقة (إضافة/سحب/استبدال) بدلاً من تغيير البيانات الافتتاحية.</p>' :
+            '<p class="muted small">لم تبدأ العمليات بعد — يمكن إعادة الإعداد الافتتاحي.</p><button class="btn danger" data-act="redo-setup"><i class="ti ti-trash" aria-hidden="true"></i>إعادة إعداد الصندوق الافتتاحي</button>') +
+            '<div class="table-wrap" style="margin-top:10px"><table><thead><tr><th>العملة</th><th>الرصيد الافتتاحي</th><th>التكلفة</th></tr></thead><tbody>' +
+            Object.keys(opening.balances || {}).map(function (k) { const b = opening.balances[k]; return "<tr><td>" + esc(curName(k)) + '</td><td class="num">' + fmtCur(b.qty, k) + "</td><td>" + esc(fmtCostRate(b.unitCost, k)) + "</td></tr>"; }).join("") + "</tbody></table></div></div>" : "")) +
+
+        panel("accounting",
         /* الحساب والأسعار المرجعية */
         (isMgr ? '<div class="card"><h3>إعدادات الحساب والتقييم</h3><div class="grid g3">' +
             '<label class="field"><span>طريقة حساب التكلفة الافتراضية</span><select id="stCost"><option value="avg"' + (set.costMethod !== "manual" ? " selected" : "") + '>المتوسط المرجح التلقائي</option><option value="manual"' + (set.costMethod === "manual" ? " selected" : "") + ">التكلفة اليدوية</option></select></label>" +
             '<label class="field"><span>سياسة التقريب (للمبالغ النهائية فقط)</span><select id="stRound">' + [["half-up", "تقريب نصف للأعلى"], ["half-even", "تقريب مصرفي"], ["down", "قطع (للأسفل)"], ["up", "للأعلى"]].map(function (o) { return '<option value="' + o[0] + '"' + (set.rounding === o[0] ? " selected" : "") + ">" + o[1] + "</option>"; }).join("") + "</select></label>" +
             '<label class="field"><span>سياسة الاعتراف بالأرباح</span><select id="stVal"><option value="reference"' + (set.valuation !== "cost" ? " selected" : "") + '>التقييم المرجعي (ربح كل عملية فوراً)</option><option value="cost"' + (set.valuation === "cost" ? " selected" : "") + ">عند العودة إلى الدولار فقط</option></select><span class=\"hint\">" + (opsExist ? "تغييرها يعيد احتساب كل الأرباح السابقة؛ الأيام المقفلة ستحتاج إعادة اعتماد." : "") + "</span></label>" +
-            '<label class="field"><span>أقصى انحراف لسعر العملية عن المرجع (%)</span><input id="stDev2" class="num-in" inputmode="decimal" value="' + esc(set.maxRateDev || "") + '" placeholder="' + E.RATE_LIMITS.warnPct + '"><span class="hint">فوقه يطلب النظام تأكيداً، وفوق ' + E.RATE_LIMITS.blockPct + '% يرفض السعر.</span></label>' +
-            '<label class="field"><span>اسم المحل (للطباعة)</span><input id="stShop" value="' + esc(set.shopName || "") + '"></label></div>' +
+            '<label class="field"><span>أقصى انحراف لسعر العملية عن المرجع (%)</span><input id="stDev2" class="num-in" inputmode="decimal" value="' + esc(set.maxRateDev || "") + '" placeholder="' + E.RATE_LIMITS.warnPct + '"><span class="hint">فوقه يطلب النظام تأكيداً، وفوق ' + E.RATE_LIMITS.blockPct + '% يرفض السعر.</span></label></div>' +
             '<h4 style="margin-top:14px">الأسعار المرجعية المستخدمة في التقييم (اختياري)</h4><p class="muted small">فارغ = منتصف سعري الشراء والبيع مع الدولار. القيمة: عدد الوحدات لكل 1 دولار.</p><div class="grid g4">' +
             set.currencies.filter(function (c) { return c.code !== "USD" && c.enabled && !isGone(c.code); }).map(function (c) {
                 return '<label class="field"><span>' + esc(c.name) + '</span><input class="num-in" inputmode="decimal" data-ref="' + c.code + '" value="' + esc((set.refOverride || {})[c.code] || "") + '" placeholder="' + (ST.refs[c.code] ? fmtTrim(ST.refs[c.code], 6) : "") + '"></label>';
             }).join("") + "</div>" +
-            '<h4 style="margin-top:14px">الفئات النقدية للجرد</h4><p class="muted small">افصل بين الفئات بمسافة. الفارغ يعيد الفئات الافتراضية.</p><div class="grid g3">' + set.currencies.filter(function (c) { return c.enabled && !isGone(c.code); }).map(function (c) {
-                return '<label class="field"><span>' + esc(c.name) + '</span><input class="ltr" data-notes="' + esc(c.code) + '" value="' + esc(notesOf(set, c.code).join(" ")) + '"></label>';
-            }).join("") + "</div>" +
             '<p class="muted small">أسعار الشراء والبيع وسعر الدولار مقابل الليرة: من صفحة <a href="#" data-go="rates">أسعار الصرف</a>.</p></div>' : "") +
-
         /* الإقفال */
         (isMgr ? '<div class="card"><h3>إعدادات الإقفال</h3><div class="grid g3">' +
             '<label class="field"><span>طريقة الإقفال</span><select id="stClose"><option value="manual"' + (set.closeMode !== "auto" ? " selected" : "") + '>إقفال يدوي</option><option value="auto"' + (set.closeMode === "auto" ? " selected" : "") + ">إقفال تلقائي</option></select></label>" +
             '<label class="field"><span>ساعة نهاية/بداية اليوم المحاسبي</span><select id="stHour">' + Array.from({ length: 24 }, function (_, h) { return '<option value="' + h + '"' + (Number(set.dayStartHour) === h ? " selected" : "") + ">" + String(h).padStart(2, "0") + ":00" + (h === 0 ? " (منتصف الليل)" : "") + "</option>"; }).join("") + "</select></label>" +
             '<label class="field"><span>المنطقة الزمنية</span><select id="stTz">' + TIMEZONES.map(function (z) { return "<option" + (set.timeZone === z ? " selected" : "") + ">" + z + "</option>"; }).join("") + "</select></label></div>" +
-            '<p class="muted small">تغيير الساعة أو المنطقة لا يغيّر يوم العمليات المحفوظة (يُحفظ يوم كل عملية معها).</p></div>' : "") +
+            '<p class="muted small">تغيير الساعة أو المنطقة لا يغيّر يوم العمليات المحفوظة (يُحفظ يوم كل عملية معها).</p></div>' : "")) +
 
-        (isMgr ? '<div class="row" style="margin-bottom:16px"><button class="btn success big" data-act="save-settings"><i class="ti ti-device-floppy" aria-hidden="true"></i>حفظ الإعدادات</button></div>' : "") +
-
+        panel("users",
         /* المستخدمون */
         '<div class="card"><h3>المستخدمون</h3><p class="muted small">يمكن الدخول بالحساب نفسه (مثل admin) من أكثر من جوال في الوقت نفسه. الصلاحيات: المدير (كل شيء)، الصرّاف (العمليات وحفظ الجرد)، المشاهد (عرض فقط).</p>' +
         '<div class="table-wrap"><table><thead><tr><th>اسم المستخدم</th><th>الاسم</th><th>الصلاحية</th><th></th></tr></thead><tbody>' +
@@ -3190,27 +3249,25 @@ function renderSettings(main) {
                 (self || isMgr ? '<button class="btn sm act-edit" data-pw="' + esc(u.id) + '"><i class="ti ti-key" aria-hidden="true"></i>كلمة المرور</button>' : "") +
                 (isMgr ? '<button class="btn sm act-edit" data-ue="' + esc(u.id) + '"><i class="ti ti-edit" aria-hidden="true"></i>تعديل</button>' + (self ? "" : '<button class="btn sm act-danger" data-ud="' + esc(u.id) + '"><i class="ti ti-trash" aria-hidden="true"></i>حذف</button>') : "") + "</td></tr>";
         }).join("") + "</tbody></table></div>" +
-        (isMgr ? '<div class="row" style="margin-top:10px"><button class="btn primary" data-act="add-user"><i class="ti ti-plus" aria-hidden="true"></i>إضافة مستخدم</button></div>' : "") + "</div>" +
+        (isMgr ? '<div class="row" style="margin-top:10px"><button class="btn primary" data-act="add-user"><i class="ti ti-plus" aria-hidden="true"></i>إضافة مستخدم</button></div>' : "") + "</div>") +
 
+        panel("sync",
         /* المزامنة */
-        '<div class="card" id="syncCard"><h3>المزامنة بين الأجهزة (أكثر من جوال)</h3><div id="syncPanel"></div></div>' +
+        '<div class="card" id="syncCard"><h3>المزامنة بين الأجهزة (أكثر من جوال)</h3><div id="syncPanel"></div></div>') +
 
+        panel("backup",
         /* النظام والنسخ */
-        '<div class="card"><h3>النظام والنسخ الاحتياطي</h3>' +
+        '<div class="card"><h3>النسخ الاحتياطي</h3>' +
         '<p class="muted small">بيانات المتصفح ليست بديلاً عن النسخ: حذفها أو تلف الجهاز قد يُفقدها. احفظ نسخة خارج الجهاز بانتظام.</p>' +
-        '<div class="row"><button class="btn" data-act="theme">الوضع الليلي/النهاري</button>' +
+        '<div class="row">' +
         (can("backup") ? '<button class="btn primary" data-act="backup"><i class="ti ti-download" aria-hidden="true"></i>تنزيل نسخة احتياطية (JSON)</button><button class="btn danger" data-act="restore"><i class="ti ti-restore" aria-hidden="true"></i>استعادة نسخة احتياطية</button><button class="btn act-xlsx" data-act="export-xlsx"><i class="ti ti-table" aria-hidden="true"></i>تصدير كل العمليات Excel</button>' : "") +
         "</div>" + (can("backup") ? '<h4 style="margin:18px 0 10px">النسخ التلقائي</h4><div id="backupPanel"></div>' : "") +
-        '<label class="field" style="margin-top:12px;max-width:260px"><span>رمز هذا الجهاز (يظهر في أرقام العمليات)</span><input id="stDev" value="' + esc(deviceCode()) + '" maxlength="3" class="ltr"></label>' +
         "</div>" +
+        (isMgr ? '<div class="card" style="border-color:var(--danger)"><h3 class="neg">منطقة الخطر</h3><p class="muted small">حذف كل البيانات من هذا الجهاز (لا يحذف النسخة على Firebase). نزّل نسخة احتياطية أولاً.</p><button class="btn danger" data-act="wipe"><i class="ti ti-trash" aria-hidden="true"></i>حذف كل البيانات من هذا الجهاز</button></div>' : "")) +
 
-        /* الصندوق الافتتاحي */
-        (isMgr && opening ? '<div class="card"><h3>الصندوق الافتتاحي</h3>' + (opsExist ? '<p class="muted small">بدأت العمليات: التعديل يتم عبر حركات «إدارة الصندوق» الموثقة (إضافة/سحب/استبدال) بدلاً من تغيير البيانات الافتتاحية.</p>' :
-            '<p class="muted small">لم تبدأ العمليات بعد — يمكن إعادة الإعداد الافتتاحي.</p><button class="btn danger" data-act="redo-setup"><i class="ti ti-trash" aria-hidden="true"></i>إعادة إعداد الصندوق الافتتاحي</button>') +
-            '<div class="table-wrap" style="margin-top:10px"><table><thead><tr><th>العملة</th><th>الرصيد الافتتاحي</th><th>التكلفة</th></tr></thead><tbody>' +
-            Object.keys(opening.balances || {}).map(function (k) { const b = opening.balances[k]; return "<tr><td>" + esc(curName(k)) + '</td><td class="num">' + fmtCur(b.qty, k) + "</td><td>" + esc(fmtCostRate(b.unitCost, k)) + "</td></tr>"; }).join("") + "</tbody></table></div></div>" : "") +
-
-        (isMgr ? '<div class="card" style="border-color:var(--danger)"><h3 class="neg">منطقة الخطر</h3><p class="muted small">حذف كل البيانات من هذا الجهاز (لا يحذف النسخة على Firebase). نزّل نسخة احتياطية أولاً.</p><button class="btn danger" data-act="wipe"><i class="ti ti-trash" aria-hidden="true"></i>حذف كل البيانات من هذا الجهاز</button></div>' : "");
+        /* زر واحد يحفظ تعديلات كل التبويبات، ويظهر حيث توجد حقول تُحفظ */
+        (isMgr ? '<div class="row" id="setSave"' + (SAVED_TABS.indexOf(tab) < 0 ? " hidden" : "") + '><button class="btn success big" data-act="save-settings"><i class="ti ti-device-floppy" aria-hidden="true"></i>حفظ الإعدادات</button><span class="muted small" id="setDirty" role="status"></span></div>' : "");
+    $$(SAVED_FIELDS, main).forEach(function (el) { el.addEventListener("input", markSettingsDirty); el.addEventListener("change", markSettingsDirty); });
 
     renderSyncPanel();
     renderBackupPanel();
@@ -3224,6 +3281,14 @@ function renderSettings(main) {
         };
         el.addEventListener("input", h); el.addEventListener("change", h);
     });
+    $(".set-tabs", main).addEventListener("keydown", function (e) {
+        const ids = tabs.map(function (t) { return t.id; }), i = ids.indexOf(e.target.dataset.stab);
+        const n = { ArrowLeft: i + 1, ArrowRight: i - 1, Home: 0, End: ids.length - 1 }[e.key];
+        if (i < 0 || n === undefined) return;
+        e.preventDefault(); showSettingsTab(ids[(n + ids.length) % ids.length], true);
+    });
+    /* خطأ في حقل: يُفتح تبويبه ويُحدَّد الحقل */
+    const wrong = function (tab, el, text, ms) { showSettingsTab(tab); toast(text, "bad", ms); if (el) el.focus(); };
     const devEl = $("#stDev");
     devEl.addEventListener("change", function () {
         const v = devEl.value.trim().toUpperCase();
@@ -3232,6 +3297,8 @@ function renderSettings(main) {
     });
 
     main.onclick = async function (e) {
+        const st = e.target.closest("[data-stab]");
+        if (st) { showSettingsTab(st.dataset.stab); return; }
         const g = e.target.closest("[data-go]");
         if (g) { e.preventDefault(); go(g.dataset.go); return; }
         const pw = e.target.closest("[data-pw]");
@@ -3259,24 +3326,26 @@ function renderSettings(main) {
         if (act === "add-user") editUser(null);
         if (act === "save-settings") {
             const codes = {};
+            const cf = function (i, k) { return $('[data-sc="' + k + '"][data-i="' + i + '"]', main); };
             for (let i = 0; i < set.currencies.length; i++) {
                 const was = base.currencies[i];
-                if (was && was.code !== set.currencies[i].code && curReferenced(was.code)) { toast("لا يمكن تغيير رمز " + esc(was.code) + ": للعملة بيانات محفوظة (رصيد أو عمليات).", "bad"); return; }
-                if (was && was.strength !== set.currencies[i].strength && curReferenced(was.code) && ledgerOps().length) { toast("لا يمكن تغيير اتجاه تسعير " + esc(was.code) + " بعد بدء العمليات.", "bad"); return; }
+                if (was && was.code !== set.currencies[i].code && curReferenced(was.code)) { wrong("currencies", cf(i, "code"), "لا يمكن تغيير رمز " + esc(was.code) + ": للعملة بيانات محفوظة (رصيد أو عمليات)."); return; }
+                if (was && was.strength !== set.currencies[i].strength && curReferenced(was.code) && ledgerOps().length) { wrong("currencies", cf(i, "strength"), "لا يمكن تغيير اتجاه تسعير " + esc(was.code) + " بعد بدء العمليات."); return; }
             }
             for (const c of set.currencies) {
-                if (!/^[A-Z]{2,5}$/.test(c.code) || codes[c.code]) { toast("رمز عملة غير صالح أو مكرر: " + esc(c.code), "bad"); return; }
+                const ci = set.currencies.indexOf(c);
+                if (!/^[A-Z]{2,5}$/.test(c.code) || codes[c.code]) { wrong("currencies", cf(ci, "code"), "رمز عملة غير صالح أو مكرر: " + esc(c.code)); return; }
                 codes[c.code] = 1;
-                if (!c.name.trim()) { toast("اسم العملة مطلوب", "bad"); return; }
-                if (!(c.decimals >= 0 && c.decimals <= 8)) { toast("المنازل العشرية لـ " + esc(c.name) + ": عدد صحيح بين 0 و8", "bad"); return; }
-                    if (!(c.strength >= 0)) { toast("القوة في التسعير لـ " + esc(c.name) + ": عدد صحيح", "bad"); return; }
+                if (!c.name.trim()) { wrong("currencies", cf(ci, "name"), "اسم العملة مطلوب"); return; }
+                if (!(c.decimals >= 0 && c.decimals <= 8)) { wrong("currencies", cf(ci, "decimals"), "المنازل العشرية لـ " + esc(c.name) + ": عدد صحيح بين 0 و8"); return; }
+                    if (!(c.strength >= 0)) { wrong("currencies", cf(ci, "strength"), "القوة في التسعير لـ " + esc(c.name) + ": عدد صحيح"); return; }
                 const st = ST.curs[c.code];
-                if (!c.enabled && st && !st.qty.isZero()) { toast("لا يمكن تعطيل " + esc(c.name) + " وفيها رصيد. صفّر رصيدها أولاً من إدارة الصندوق.", "bad"); return; }
+                if (!c.enabled && st && !st.qty.isZero()) { wrong("currencies", cf(ci, "enabled"), "لا يمكن تعطيل " + esc(c.name) + " وفيها رصيد. صفّر رصيدها أولاً من إدارة الصندوق."); return; }
             }
             set.costMethod = $("#stCost").value; set.rounding = $("#stRound").value; set.valuation = $("#stVal").value; set.shopName = $("#stShop").value.trim();
             set.closeMode = $("#stClose").value; set.dayStartHour = Number($("#stHour").value); set.timeZone = $("#stTz").value;
             const dv = $("#stDev2").value.trim(), dvN = E.parse(dv);
-            if (dv && (!dvN || dvN.lte(0) || dvN.gt(E.RATE_LIMITS.blockPct))) { toast("أقصى انحراف: رقم بين 0 و" + E.RATE_LIMITS.blockPct, "bad"); return; }
+            if (dv && (!dvN || dvN.lte(0) || dvN.gt(E.RATE_LIMITS.blockPct))) { wrong("accounting", $("#stDev2"), "أقصى انحراف: رقم بين 0 و" + E.RATE_LIMITS.blockPct); return; }
             if (dv || set.maxRateDev) set.maxRateDev = dv ? dvN.toFixed() : "";
             const oldRef = set.refOverride || {};
             set.refOverride = {};
@@ -3285,15 +3354,15 @@ function renderSettings(main) {
                 const v = el.value.trim();
                 if (!v) continue;
                 const r = E.parse(v);
-                if (!r || r.lte(0)) { toast("سعر مرجعي غير صالح لـ " + el.dataset.ref, "bad"); return; }
+                if (!r || r.lte(0)) { wrong("accounting", el, "سعر مرجعي غير صالح لـ " + el.dataset.ref); return; }
                 set.refOverride[el.dataset.ref] = r.toFixed();
                 const mkt = E.refRates(Object.assign({}, S, { refOverride: {} }))[el.dataset.ref], cr = mkt ? E.compareRate(S, r, mkt) : null;
-                if (cr && cr.level === "block") { toast("السعر المرجعي لـ " + esc(el.dataset.ref) + ": " + rateIssueText(cr, "منتصف الشراء والبيع"), "bad", 8000); return; }
+                if (cr && cr.level === "block") { wrong("accounting", el, "السعر المرجعي لـ " + esc(el.dataset.ref) + ": " + rateIssueText(cr, "منتصف الشراء والبيع"), 8000); return; }
             }
             for (const el of $$("[data-notes]", main)) {
                 if (el.value.trim() === el.defaultValue.trim()) continue;
                 const v = parseNotes(el.value);
-                if (!v) { toast("فئات " + esc(curName(el.dataset.notes)) + ": اكتب أرقاماً بينها مسافة، مثل 100 50 20.", "bad"); return; }
+                if (!v) { wrong("currencies", el, "فئات " + esc(curName(el.dataset.notes)) + ": اكتب أرقاماً بينها مسافة، مثل 100 50 20."); return; }
                 set.denoms = Object.assign({}, set.denoms); set.denoms[el.dataset.notes] = v;
             }
             const old = settingsRec();
@@ -3909,7 +3978,7 @@ function showSyncInfo() {
         (fb.error ? '<div class="alert bad" style="margin-top:10px">' + esc(fb.error) + "</div>" : "") +
         (!syncMeta.enabled ? '<p class="muted small" style="margin-top:10px">البيانات محفوظة على هذا الجهاز فقط. لاستخدامها من جوال آخر فعّل المزامنة من الإعدادات، ونزّل نسخة احتياطية بانتظام.</p>' : "") +
         '<div class="actions">' + (can("settings") || syncMeta.enabled ? '<button class="btn primary" data-modal="settings">إعدادات المزامنة</button>' : "") + '<button class="btn" data-modal="cancel">إغلاق</button></div>')
-        .then(function (v) { if (v === "settings") { go("settings"); setTimeout(function () { const c = $("#syncCard"); if (c) c.scrollIntoView({ block: "start" }); }, 60); } });
+        .then(function (v) { if (v === "settings") openSettings("sync"); });
 }
 function renderSyncPanel() {
     const box = $("#syncPanel");
@@ -4157,8 +4226,10 @@ async function openSearch() {
                 const text = fold(q.value);
                 const sec = pages.filter(function (k) { return text && fold(SECTION_NAMES[k]).indexOf(text) >= 0; });
                 const recs = findIn(index, q.value);
+                const sets = settingsTabs().filter(function (t) { return text && fold(t.text).indexOf(text) >= 0; });
                 list.innerHTML = !text ? '<p class="empty">اكتب جزءاً من الرقم أو المبلغ أو الملاحظة. الأرقام العربية مقبولة.</p>' :
                     sec.map(function (k) { return item("sec:" + k, k, SECTION_ICONS[k], esc(SECTION_NAMES[k]), "فتح الصفحة"); }).join("") +
+                    sets.map(function (t) { return item("set:" + t.id, t.tone, t.icon, esc(t.text), "تبويب في الإعدادات"); }).join("") +
                     recs.map(function (r) { const t = FIND_TYPES[r.type]; return item("rec:" + r.id, t[2], t[1], findText(r), t[0] + ' <span class="ltr">' + esc(r.no || "") + "</span> · " + fmtDay(r.day) + (r.note || r.reason ? " · " + esc(r.note || r.reason) : "")); }).join("") ||
                     '<p class="empty">لا توجد نتائج. جرّب رقماً أقصر أو كلمة من الملاحظة.</p>';
             };
@@ -4171,6 +4242,7 @@ async function openSearch() {
         }
     });
     if (!v) return;
+    if (v.indexOf("set:") === 0) { openSettings(v.slice(4)); return; }
     if (v.indexOf("sec:") === 0) { go(v.slice(4)); return; }
     const r = records.get(v.slice(4));
     if (!r) return;
@@ -4261,7 +4333,7 @@ applyLook();
 function lookCard() {
     const f = FONT_SIZES[lsGet("sx_font")] ? lsGet("sx_font") : "m", d = lsGet("sx_density") === "compact" ? "compact" : "normal";
     const seg = function (key, list, on) { return '<div class="seg">' + list.map(function (o) { return '<button type="button" data-look="' + key + ":" + o[0] + '" aria-pressed="' + (o[0] === on) + '" class="' + (o[0] === on ? "on" : "") + '">' + o[1] + "</button>"; }).join("") + "</div>"; };
-    return '<div class="card" id="lookCard"><h3>مظهر هذا الجهاز</h3><div class="grid g2"><div class="field"><span>حجم الخط</span>' + seg("sx_font", Object.keys(FONT_SIZES).map(function (k) { return [k, FONT_SIZES[k][0]]; }), f) + '</div><div class="field"><span>كثافة الجداول</span>' + seg("sx_density", [["normal", "مريحة"], ["compact", "مضغوطة"]], d) + "</div></div></div>";
+    return '<div class="card" id="lookCard"><h3>مظهر هذا الجهاز</h3><div class="grid g2"><div class="field"><span>حجم الخط</span>' + seg("sx_font", Object.keys(FONT_SIZES).map(function (k) { return [k, FONT_SIZES[k][0]]; }), f) + '</div><div class="field"><span>كثافة الجداول</span>' + seg("sx_density", [["normal", "مريحة"], ["compact", "مضغوطة"]], d) + '</div></div><div class="row" style="margin-top:14px"><button type="button" class="btn" data-act="theme"><i class="ti ti-moon" aria-hidden="true"></i>الوضع الليلي/النهاري</button></div></div>';
 }
 document.addEventListener("click", function (e) {
     const b = e.target.closest("[data-look]");

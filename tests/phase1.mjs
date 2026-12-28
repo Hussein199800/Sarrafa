@@ -174,6 +174,8 @@ async function behaviour() {
     await nav(page, "dashboard");
     check("يوم غير مقفل: تنبيه كهرماني مع زر", (await al()).indexOf("alert warn has-act:close-past") >= 0, await al());
     const before = await page.evaluate(function () { return JSON.stringify([E.realized(sumDays(function () { return true; })).toFixed(8), Object.keys(ST.curs).map(function (k) { return ST.curs[k].qty.toFixed(); })]); });
+    /* النسخ التلقائي بعد الإقفال يزيل تنبيه النسخة وحده (يفحصه phase34)؛ هنا يُفحص الزر اليدوي */
+    await page.evaluate(function () { bkSave({ auto: false }); });
     await page.click('[data-fix="close-past"]'); await page.waitForSelector(".modal"); await page.click('.modal [data-modal="ok"]'); await page.waitForSelector(".toast.ok");
     check("زر «إقفالها الآن» يقفل الأيام السابقة فقط ولا يغيّر الأرصدة والأرباح", await page.evaluate(function (b) { return isClosed(E.addDays(clockDay(), -1)) && !isClosed(clockDay()) && JSON.stringify([E.realized(sumDays(function () { return true; })).toFixed(8), Object.keys(ST.curs).map(function (k) { return ST.curs[k].qty.toFixed(); })]) === b; }, before), "");
     check("بعد الإقفال يختفي التنبيه", (await al()).indexOf("close-past") < 0, await al());

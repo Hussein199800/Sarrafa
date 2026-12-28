@@ -515,6 +515,16 @@ input.invalid { border-color: var(--danger) !important; box-shadow: 0 0 0 3px va
 .seg button.on { background: var(--accent-soft-2); color: var(--accent-strong); }
 .seg button[disabled] { opacity: 0.45; cursor: not-allowed; }
 
+/* تبويبات الإعدادات */
+.set-tabs { display: flex; flex-wrap: wrap; gap: 6px; width: fit-content; max-width: 100%; margin-bottom: 18px; padding: 6px; border: 1px solid var(--line); border-radius: 26px; background: var(--surface-2); }
+.set-tabs button { position: relative; display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 44px; padding: 0 16px; border: 0; border-radius: 999px; background: transparent; color: var(--text-2); font-size: var(--fs-sm); font-weight: 600; transition: background 0.35s, color 0.35s; }
+.set-tabs .ti { font-size: 19px; color: var(--tone); }
+.set-tabs button:hover { background: var(--surface); color: var(--heading); }
+.set-tabs button:focus-visible { outline: none; box-shadow: var(--ring); }
+.set-tabs button.on { background: var(--seg-on); color: var(--heading); box-shadow: 0 1px 2px rgba(27, 24, 32, 0.12), 0 4px 10px -6px rgba(27, 24, 32, 0.32); }
+.set-tabs button.dirty::after { content: ""; position: absolute; top: 5px; inset-inline-end: 9px; width: 8px; height: 8px; border-radius: 50%; background: var(--warning); }
+.set-panel[hidden], #setSave[hidden] { display: none; }
+
 /* ================= المؤشرات (مثل stat-card في Work_1) ================= */
 
 .kpi {
@@ -985,6 +995,7 @@ body:not(.s-exchange) .page-title::after { content: ""; position: absolute; bott
 @media (prefers-reduced-motion: reduce) { .toast-bar { display: none; } }
 @media screen and (prefers-reduced-motion: no-preference) {
     .btn:active, .quick:active, .top-btn:active, .icon-btn:active, .swap-btn:active, .chip:active { transform: scale(0.96); }
+    .set-panel.in { animation: fade 0.35s var(--ease); }
     .flash::after { opacity: 0; animation: flash 2.4s var(--ease); }
     .delta { animation: fade 0.4s var(--ease); }
     .toast-bar { animation: shrink linear forwards; }
@@ -1102,6 +1113,8 @@ body:not(.s-exchange) .page-title::after { content: ""; position: absolute; bott
     .s-exchange .page-title { margin-bottom: 8px; gap: 4px 12px; }
     .s-exchange .page-title .page-text { flex-basis: 100%; }
     .modal { --pad: 16px; padding: 20px var(--pad) var(--pad); }
+    .set-tabs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); width: 100%; border-radius: var(--r-lg); }
+    .set-tabs button { flex-direction: column; gap: 3px; min-height: 60px; padding: 6px 4px; border-radius: var(--r-md); line-height: 1.3; }
     .ex-pairs, .modal .keys, #main kbd { display: none; }
     .lf-acts { grid-column: auto; }
     /* المظهر في «المزيد» والإعدادات: مكانه هنا لزر البحث حتى يبقى العنوان في سطر */

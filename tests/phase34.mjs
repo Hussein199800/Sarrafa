@@ -99,7 +99,7 @@ async function backups() {
         await r.fulfill({ status: 200, headers: { "access-control-allow-origin": "*" }, contentType: "application/json", body: JSON.stringify({ ok: true, result: result }) });
     });
     await page.evaluate(function () { const old = window.fetch; window.fetch = function (u, o) { if (o && o.body instanceof FormData) window.__form = o.body; return old.apply(window, arguments); }; });
-    await nav(page, "settings");
+    await nav(page, "settings"); await page.click('[data-stab="backup"]');
     check("تليجرام مغلق افتراضياً ومخفي", await page.evaluate(function () { return !tgReady() && document.querySelector("#tgBox").hidden; }), "ظاهر");
     await page.click('label:has([data-reveal="tgBox"])'); await page.fill("#tgToken", TOKEN);
     await page.click('[data-bk="tg-detect"]'); await page.waitForSelector(".chat-pick");
@@ -186,7 +186,7 @@ async function data() {
     await page.fill('[data-note="USD|5"]', "1.5"); check("الفئات: عدد غير صحيح يُرفض", (await page.inputValue('[data-actual="USD"]')) === "" , ""); await page.fill('[data-note="USD|5"]', "2");
     await page.click('[data-act="count-approve"]'); await page.click('.modal [data-modal="save"]'); await page.waitForSelector(".toast.ok");
     check("الفئات تُحفظ مع الجرد والأرصدة لم تتغير", await page.evaluate(function () { return JSON.stringify(byType("count")[0].lines[0].notes); }) === '{"5":2,"100":3}' && (await nums(page)) === before, "");
-    await nav(page, "settings"); await page.fill('[data-notes="TRY"]', "200 50"); await page.click('[data-act="save-settings"]'); await page.waitForSelector(".toast.ok");
+    await nav(page, "settings"); await page.click('[data-stab="currencies"]'); await page.fill('[data-notes="TRY"]', "200 50"); await page.click('[data-act="save-settings"]'); await page.waitForSelector(".toast.ok");
     check("فئات كل عملة من الإعدادات", await page.evaluate(function () { return notesOf(S, "TRY").join() === "200,50" && notesOf(S, "USD").length === 7 && !S.denoms.USD; }), "");
     /* سجل الأسعار */
     await nav(page, "rates"); const b2 = await nums(page), inp = await page.$$('#main input[data-pair="USD/SYP"], #main [data-r*="USD/SYP"]');
