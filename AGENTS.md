@@ -26,4 +26,8 @@
 node --check script.js
 node tests/engine.test.js
 node tests/smoke.mjs
+node tests/hardening.mjs
+node tests/profit-lira.mjs
+# عند تعديل المزامنة أو القواعد (التجهيز في أول الملف)
+EMU_DIR=<مجلد> node tests/sync-emulator.mjs
 ```

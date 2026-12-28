@@ -3,6 +3,8 @@
 
 <head>
     <meta charset="UTF-8">
+    <!-- سياسة أمان المحتوى: لا تعمل إلا سكربتات النظام وFirebase. عند تعديل سكربت المظهر أدناه تُحدَّث بصمته (يفحصها tests/hardening.mjs) -->
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-XL1YiA6aQjXZZHHXw5A0wG3QwUNqwOoJ1wmdSVx+lRQ=' https://www.gstatic.com https://apis.google.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://*.googleusercontent.com https://www.google.com https://www.gstatic.com; connect-src 'self' https://www.gstatic.com https://apis.google.com https://*.googleapis.com https://*.firebaseapp.com https://*.web.app; frame-src https://*.firebaseapp.com https://*.web.app https://accounts.google.com https://apis.google.com; object-src 'none'; base-uri 'self'; form-action 'self'">
 
     <!-- الوضع النهاري/الليلي قبل رسم الصفحة (بلا وميض): اختيار المستخدم، وإلا إعداد الجهاز -->
     <script>
