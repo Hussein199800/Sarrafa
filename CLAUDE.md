@@ -65,6 +65,13 @@ Arabic (RTL) single-page web app for a currency-exchange shop. Plain HTML/CSS/JS
 - Opening without cost uses the reference rate + warning; count settlement is recomputed from the replayed balance; a negative balance keeps its last average and the difference goes to `coverage` (inside `E.adjustments`, not profit). `E.identity(state)` must always balance.
 - Password 1234 must be changed at entry; 5 failed logins lock for a while. `firestore.rules` has manager / cashier / viewer lists; the user publishes it by hand.
 
+## Lira equivalent of profit (user report 2026-12-28, v1.2.1)
+- Profit is still computed in USD, but its lira equivalent uses the **cost of the lira**, never the buy/sell midpoint: 100$ for 13,800 at cost 142.89 = 489 (the user's Excel: `usd × cost − lira paid`). Per operation via `E.opDisplayRate` (lira delivered: cost used; lira received: the rate it was booked at; otherwise the lira average).
+- Totals = sum of the operations' lira (`sypEquivalent`, `profitSyp`, `lossSyp`, `incomeSyp`) shown with `moneyBoth()`; never re-convert a profit total. `dispRate()` = current lira average; `marketRate()` = midpoint, only for market values (unrealized, price margin, count at reference).
+- User decision (2026-12-28): profit and valuation are shown in lira first, provided nothing breaks. The ledger base therefore stays USD (changing it would recompute old profits and approved closes).
+- Regression test with two devices on different rates: `node tests/profit-lira.mjs`.
+- Close snapshots store `netDisplay/profitDisplay/lossDisplay/incomeDisplay`; older snapshots without them keep their own `displayRate`.
+
 ## Conventions
 - The user writes in Arabic; answer in Arabic.
 - Ask the user ONLY with the clickable question bar (AskUserQuestion), **in Arabic**, options with the recommended one first — never a numbered text list of questions.

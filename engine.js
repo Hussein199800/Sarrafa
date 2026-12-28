@@ -263,14 +263,15 @@
         return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
     }
 
-    const DAY_SUMS = ["profit", "loss", "net", "valuation", "inventory", "withdrawals", "capitalIn", "capitalOut", "sypEquivalent", "income", "costAdj", "nonCashIn", "coverage", "withdrawFx"];
+    const DAY_SUMS = ["profit", "loss", "net", "valuation", "inventory", "withdrawals", "capitalIn", "capitalOut", "sypEquivalent", "income", "costAdj", "nonCashIn", "coverage", "withdrawFx", "profitSyp", "lossSyp", "incomeSyp"];
     function emptyDay(day) {
         return {
             day: day, count: 0, profit: ZERO, loss: ZERO, net: ZERO, valuation: ZERO,
             inventory: ZERO, withdrawals: ZERO, withdrawalCount: 0, capitalIn: ZERO, capitalOut: ZERO,
             cashCount: 0, pairs: {}, curCount: {}, sypEquivalent: ZERO,
             income: ZERO, costAdj: ZERO, nonCashIn: ZERO,
-            coverage: ZERO, /* فرق تغطية رصيد سالب */ withdrawFx: ZERO /* قيمة السحب − تكلفته الدفترية */
+            coverage: ZERO, /* فرق تغطية رصيد سالب */ withdrawFx: ZERO, /* قيمة السحب − تكلفته الدفترية */
+            profitSyp: ZERO, lossSyp: ZERO, incomeSyp: ZERO /* مقابل الأرباح والخسائر والرسوم بالليرة، كل عملية بسعرها */
         };
     }
     /* جمع نتيجة يوم a على المجموع t */
@@ -286,6 +287,27 @@
     function adjustments(t) { return dec(t.valuation).plus(dec(t.costAdj)).plus(dec(t.coverage)).plus(dec(t.withdrawFx)); }
     function withdrawable(t) { return realized(t).plus(dec(t.inventory)).minus(dec(t.withdrawals)); }
     function cashOf(c) { return c ? c.qty.minus(c.nonCash || ZERO) : ZERO; }
+
+    /* سعر تحويل الدولار إلى عملة العرض = متوسط تكلفتها في الصندوق (وحدات لكل 1$)، لا منتصف سعري الشراء والبيع:
+       هكذا تكون القيمة الدفترية لليرة = كميتها تماماً. دون متوسط معروف يُستخدم السعر المرجعي. */
+    function costRate(c, ref) {
+        if (c && c.qty.gt(0) && c.book.gt(0)) return c.qty.div(c.book);
+        if (c && c.lastAvg && c.lastAvg.gt(0)) return ONE.div(c.lastAvg);
+        return ref && ref.gt(0) ? ref : null;
+    }
+    function displayRate(state, settings) {
+        const d = settings.display || "SYP";
+        return costRate(state.curs[d], state.refs[d]);
+    }
+    /* سعر تحويل ربح عملية بعينها إلى عملة العرض، فيكون الربح بها = المستلم − المسلَّم بلا فرق:
+       - تسليم الليرة: التكلفة المستخدمة (100$ × 142.89 − 13800 = 489).
+       - استلام الليرة: السعر الذي قُيّدت به الليرة المستلمة.
+       - غير ذلك: متوسط تكلفة الليرة قبل العملية (avgRate). */
+    function opDisplayRate(display, inCur, outCur, inA, outA, valueIn, effCost, avgRate) {
+        if (outCur === display && effCost.gt(0)) return outA.div(effCost);
+        if (inCur === display && valueIn.gt(0)) return inA.div(valueIn);
+        return avgRate;
+    }
 
     function opRefs(record, fallback) {
         const out = {};
@@ -402,6 +424,7 @@
             if (r.type === "exchange") {
                 const inA = dec(r.inAmt), outA = dec(r.outAmt);
                 const unitOut = unitOf(r.outCur, refs);
+                const avgRate = costRate(curs[display], refs[display]);
                 const outBefore = cashOf(ensure(r.outCur)), inBefore = cashOf(ensure(r.inCur));
                 const bookCost = removeQty(r, r.outCur, outA, refs);
                 const manual = r.costMethod === "manual" ? parse(r.manualUnitCost) : null;
@@ -423,21 +446,22 @@
                 const refIn = r.inCur === base ? ONE : refs[r.inCur];
                 const refOut = r.outCur === base ? ONE : refs[r.outCur];
                 const margin = refIn && refOut ? inA.div(refIn).minus(outA.div(refOut)) : null;
-                const sypRate = refs[display] || null;
+                const sypRate = opDisplayRate(display, r.inCur, r.outCur, inA, outA, valueIn, effCost, avgRate);
+                const profitSyp = sypRate ? profit.times(sypRate) : ZERO;
 
                 results[r.id] = {
                     profit: profit, valuation: valuation, bookCost: bookCost, effCost: effCost, valueIn: valueIn,
                     unitCostOut: unitOut, manualUnitCost: manual, margin: margin, sypRate: sypRate,
-                    profitDisplay: sypRate ? profit.times(sypRate) : null,
+                    profitDisplay: sypRate ? profitSyp : null,
                     outAfter: cashOf(ensure(r.outCur)), inAfter: cashOf(ensure(r.inCur))
                 };
 
                 a.count++;
-                if (profit.gt(0)) a.profit = a.profit.plus(profit);
-                else if (profit.lt(0)) a.loss = a.loss.plus(profit.neg());
+                if (profit.gt(0)) { a.profit = a.profit.plus(profit); a.profitSyp = a.profitSyp.plus(profitSyp); }
+                else if (profit.lt(0)) { a.loss = a.loss.plus(profit.neg()); a.lossSyp = a.lossSyp.minus(profitSyp); }
                 a.net = a.net.plus(profit);
                 a.valuation = a.valuation.plus(valuation);
-                if (sypRate) a.sypEquivalent = a.sypEquivalent.plus(profit.times(sypRate));
+                a.sypEquivalent = a.sypEquivalent.plus(profitSyp);
                 const pk = pairOf(settings, r.inCur, r.outCur).key;
                 a.pairs[pk] = (a.pairs[pk] || 0) + 1;
                 a.curCount[r.inCur] = (a.curCount[r.inCur] || 0) + 1;
@@ -481,12 +505,14 @@
                         a.costAdj = a.costAdj.plus(res.extraUSD);
                         move(r, code, b0, ZERO, "extra-costadj", r.reason, res.extraUSD);
                     } else {
-                        const x = ensure(xc), b0 = cashOf(x);
+                        const x = ensure(xc), b0 = cashOf(x), xr = costRate(curs[display], refs[display]);
                         addQty(xc, ex, value, r.day);
                         if (nonCash) x.nonCash = x.nonCash.plus(ex);
                         if (r.extraClass === "income") {
                             a.income = a.income.plus(value);
-                            if (refs[display]) a.sypEquivalent = a.sypEquivalent.plus(value.times(refs[display]));
+                            const vs = xc === display ? ex : xr ? value.times(xr) : ZERO;
+                            a.incomeSyp = a.incomeSyp.plus(vs);
+                            a.sypEquivalent = a.sypEquivalent.plus(vs);
                         } else if (nonCash) a.nonCashIn = a.nonCashIn.plus(value);
                         else a.capitalIn = a.capitalIn.plus(value);
                         move(r, xc, b0, nonCash ? ZERO : ex, r.extraClass === "income" ? "extra-income" : "extra-capital", r.reason, value, nonCash ? ex : ZERO);
@@ -586,8 +612,8 @@
     function closeSnapshot(state, day, settings) {
         const a = state.days[day] || emptyDay(day);
         const display = settings.display || "SYP";
-        const rate = state.refs[display];
         const bal = balancesAt(state, day) || {};
+        const rate = costRate(bal[display], state.refs[display]);
         const balances = {};
         Object.keys(bal).forEach(function (k) {
             const q = bal[k].qty, b = bal[k].book;
@@ -600,8 +626,10 @@
             valuation: a.valuation.toFixed(), inventory: a.inventory.toFixed(),
             income: a.income.toFixed(), costAdj: a.costAdj.toFixed(),
             withdrawals: a.withdrawals.toFixed(), coverage: a.coverage.toFixed(), withdrawFx: a.withdrawFx.toFixed(),
-            displayRate: rate ? rate.toFixed() : "",
-            netDisplay: rate ? realized(a).times(rate).toFixed() : "",
+            displayRate: rate ? rate.toDecimalPlaces(10).toFixed() : "",
+            /* بالليرة: مجموع العمليات كلٌّ بسعرها. الإقفالات القديمة بلا هذه الحقول تُعرض بسعر إقفالها */
+            netDisplay: rate ? a.sypEquivalent.toFixed() : "",
+            profitDisplay: rate ? a.profitSyp.toFixed() : "", lossDisplay: rate ? a.lossSyp.toFixed() : "", incomeDisplay: rate ? a.incomeSyp.toFixed() : "",
             balances: balances
         };
     }
@@ -670,6 +698,7 @@
         dayOf: dayOf, clockOf: clockOf, addDays: addDays,
         replay: replay, sortLedger: sortLedger, balancesAt: balancesAt, closeSnapshot: closeSnapshot,
         snapshotDiffers: snapshotDiffers, newNegatives: newNegatives, unrealized: unrealized, emptyDay: emptyDay,
-        addDay: addDay, realized: realized, adjustments: adjustments, withdrawable: withdrawable, cashOf: cashOf
+        addDay: addDay, realized: realized, adjustments: adjustments, withdrawable: withdrawable, cashOf: cashOf,
+        displayRate: displayRate, opDisplayRate: opDisplayRate
     };
 });
