@@ -139,7 +139,7 @@ const tests = {
     async offline() {
         const context = await browser.newContext(); const p = await context.newPage();
         await p.goto(BASE); await p.evaluate(function () { return navigator.serviceWorker.ready; });
-        await p.waitForFunction(async function () { return (await caches.keys()).indexOf("smart-exchange-v6") >= 0 && !!navigator.serviceWorker.controller; });
+        await p.waitForFunction(async function () { return (await caches.keys()).indexOf("smart-exchange-v7") >= 0 && !!navigator.serviceWorker.controller; });
         await context.setOffline(true); await p.reload(); await p.waitForSelector("#loginScreen:not(.hidden)");
         check("النظام يفتح دون إنترنت بعد أول زيارة", true);
         const files = /FILES = (\[[\s\S]*?\]);/.exec(fs.readFileSync(path.join(ROOT, "sw.js"), "utf8"))[1];

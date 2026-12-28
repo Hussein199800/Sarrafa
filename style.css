@@ -60,6 +60,19 @@
 
     --on-accent: #ffffff;
 
+    /* ---------- ألوان الوظائف: ثابتة في كل الصفحات والوضعين (قرار المستخدم 28/12/2026) ---------- */
+    --f-del: #b3261e;  --f-del-h: #941c15;    /* حذف وتصفير وسحب واستعادة */
+    --f-save: #1d7446; --f-save-h: #155a36;   /* حفظ واعتماد */
+    --f-edit: #f2b53a; --f-edit-h: #dfa01f; --on-edit: #2a1c00; /* تعديل وإعادة فتح */
+    --f-info: #245fa6;
+    --f-print: #1f5aa3; --f-print-bg: #e6effa; --f-print-line: #9dbde3;
+    --f-xlsx: #0b6b62;  --f-xlsx-bg: #dff3ef;  --f-xlsx-line: #8ccabf;
+    /* لوحات التنبيه: الخلفية والإطار والنص بلون الحالة */
+    --n-ok: #17603a;   --n-ok-bg: #e1f3e8;   --n-ok-line: #8fcba8;
+    --n-warn: #6f4700; --n-warn-bg: #fff0cc; --n-warn-line: #e5b04a;
+    --n-bad: #9b1c15;  --n-bad-bg: #fde6e3;  --n-bad-line: #e59a92;
+    --n-info: #1c4f8f; --n-info-bg: #e4eefa; --n-info-line: #9dbde3;
+
     /* ---------- الحواف والظلال ---------- */
     --r-sm: 10px;
     --r-md: 14px;
@@ -124,6 +137,17 @@
     --info-bg: rgba(170, 183, 221, 0.10);
 
     --on-accent: #17151b;
+
+    --f-del: #c4362c;  --f-del-h: #a92b22;
+    --f-save: #1f7d4c; --f-save-h: #26905a;
+    --f-info: #2c69b3;
+    --f-print: #a9cbf5; --f-print-bg: #17273c; --f-print-line: #35557d;
+    --f-xlsx: #86d9cc;  --f-xlsx-bg: #112d2a;  --f-xlsx-line: #2c6158;
+    --n-ok: #9be0b8;   --n-ok-bg: #14301f;   --n-ok-line: #2f6b48;
+    --n-warn: #ffd27a; --n-warn-bg: #37290c; --n-warn-line: #8a6418;
+    --n-bad: #ffb3aa;  --n-bad-bg: #3f1714;  --n-bad-line: #943a32;
+    --n-info: #b3d1f7; --n-info-bg: #17273c; --n-info-line: #35557d;
+
     --sh-1: none;
     --sh-2: 0 28px 60px -34px rgba(0, 0, 0, 0.9);
 }
@@ -182,6 +206,7 @@ button, a, input, select { touch-action: manipulation; -webkit-tap-highlight-col
 
 .muted { color: var(--text-2); }
 .small { font-size: var(--fs-sm); }
+.nowrap { white-space: nowrap; }
 .num, .ltr { direction: ltr; unicode-bidi: isolate; font-variant-numeric: tabular-nums; }
 .pos { color: var(--success); }
 .neg { color: var(--danger); }
@@ -397,14 +422,23 @@ button, a, input, select { touch-action: manipulation; -webkit-tap-highlight-col
 .badge.warn { background: var(--warning-bg); color: var(--warning); border-color: transparent; }
 
 .alert {
-    display: block; border-radius: var(--r-md); padding: 12px 16px;
-    margin-bottom: 14px; font-size: var(--fs-md); border: 1px solid transparent; line-height: 1.7;
+    position: relative; display: block; border-radius: var(--r-md); padding: 12px 16px; padding-inline-start: 46px;
+    margin-bottom: 14px; font-size: var(--fs-md); border: 1.5px solid var(--n-info-line); line-height: 1.7;
+    background: var(--n-info-bg); color: var(--n-info); overflow-wrap: anywhere;
 }
-.alert.info { background: var(--info-bg); color: var(--info); }
-.alert.warn { background: var(--warning-bg); color: var(--warning); }
-.alert.bad { background: var(--danger-bg); color: var(--danger); }
-.alert.ok { background: var(--success-bg); color: var(--success); }
+/* رمز التنبيه من خط الأيقونات: لا يُعتمد على اللون وحده */
+.alert::before { content: "\eac5"; font-family: "tabler-icons"; position: absolute; inset-inline-start: 14px; top: 11px; font-size: 22px; line-height: 1.25; }
+.alert.warn { background: var(--n-warn-bg); color: var(--n-warn); border-color: var(--n-warn-line); }
+.alert.warn::before { content: "\ea06"; }
+.alert.bad { background: var(--n-bad-bg); color: var(--n-bad); border-color: var(--n-bad-line); }
+.alert.bad::before { content: "\ea05"; }
+.alert.ok { background: var(--n-ok-bg); color: var(--n-ok); border-color: var(--n-ok-line); }
+.alert.ok::before { content: "\ea67"; }
 .alert b { color: inherit; }
+.alert.has-act { display: flex; align-items: center; gap: 8px 16px; }
+.alert.has-act > div { flex: 1; min-width: 0; }
+.btn.alert-act { flex-shrink: 0; background: var(--surface); color: inherit; border-color: currentColor; }
+.btn.alert-act:hover { background: var(--surface); color: inherit; border-color: currentColor; text-decoration: underline; text-underline-offset: 4px; }
 
 /* ================= الأزرار ================= */
 
@@ -419,10 +453,21 @@ button, a, input, select { touch-action: manipulation; -webkit-tap-highlight-col
 .btn:active { transform: scale(0.98); }
 .btn:focus-visible { outline: none; box-shadow: var(--ring); }
 .btn[disabled] { opacity: 0.45; cursor: not-allowed; transform: none; }
-.btn.primary, .btn.success { background: var(--accent-fill); color: var(--on-accent); border-color: transparent; }
-.btn.primary:hover, .btn.success:hover { background: var(--accent-fill-hover); color: var(--on-accent); }
-.btn.danger { background: var(--danger-bg); border-color: transparent; color: var(--danger); }
-.btn.danger:hover { background: var(--danger); color: var(--surface); }
+.btn.primary { background: var(--accent-fill); color: var(--on-accent); border-color: transparent; }
+.btn.primary:hover { background: var(--accent-fill-hover); color: var(--on-accent); }
+/* لون الزر بوظيفته، واحد في كل الصفحات */
+.btn.success { background: var(--f-save); color: #fff; border-color: transparent; }
+.btn.success:hover { background: var(--f-save-h); color: #fff; }
+.btn.danger, .btn.act-danger { background: var(--f-del); color: #fff; border-color: transparent; }
+.btn.danger:hover, .btn.act-danger:hover { background: var(--f-del-h); color: #fff; }
+.btn.act-edit { background: var(--f-edit); color: var(--on-edit); border-color: transparent; }
+.btn.act-edit:hover { background: var(--f-edit-h); color: var(--on-edit); }
+.btn.act-print { background: var(--f-print-bg); color: var(--f-print); border-color: var(--f-print-line); }
+.btn.act-print:hover { border-color: var(--f-print); color: var(--f-print); }
+.btn.act-xlsx { background: var(--f-xlsx-bg); color: var(--f-xlsx); border-color: var(--f-xlsx-line); }
+.btn.act-xlsx:hover { border-color: var(--f-xlsx); color: var(--f-xlsx); }
+/* الحذف مفصول عمّا قبله حتى لا يُضغط بالخطأ */
+.btn + .btn.act-danger, .btn + .btn.danger { margin-inline-start: 14px; }
 .btn.ghost { background: transparent; border-color: transparent; }
 .btn.big { height: 52px; font-size: var(--fs-base); padding: 0 24px; }
 .btn.sm { height: 34px; padding: 0 12px; font-size: var(--fs-sm); }
@@ -466,7 +511,7 @@ input.invalid { border-color: var(--danger) !important; box-shadow: 0 0 0 3px va
     color: var(--text-2); font-weight: 600; font-size: var(--fs-sm); transition: background 0.35s, color 0.35s;
 }
 .seg button:hover { color: var(--accent-strong); background: var(--surface); }
-.seg button.on { background: var(--accent-soft-2); color: var(--accent-text); }
+.seg button.on { background: var(--accent-soft-2); color: var(--accent-strong); }
 .seg button[disabled] { opacity: 0.45; cursor: not-allowed; }
 
 /* ================= المؤشرات (مثل stat-card في Work_1) ================= */
@@ -527,10 +572,19 @@ tbody tr:last-child td { border-bottom: 0; }
 tr.deleted td { text-decoration: line-through; opacity: 0.55; }
 tr.total td { font-weight: 700; background: var(--surface-3) !important; border-top: 2px solid var(--line-strong); }
 td.wrap { white-space: normal; min-width: 160px; }
-td .btn + .btn { margin-right: 4px; }
-/* لون الزر حسب وظيفته: التعديل ذهبي، والحذف عنابي */
-.btn.act-edit { color: var(--warning); background: var(--warning-bg); border-color: transparent; }
-.btn.act-danger { color: var(--danger); background: var(--danger-bg); border-color: transparent; }
+td .btn + .btn { margin-inline-start: 4px; }
+td .btn + .btn.act-danger { margin-inline-start: 14px; }
+/* سجل العمليات: الأزرار ملتصقة بحافة الجدول فتبقى ظاهرة مهما ضاق العرض */
+.log-table td, .log-table th { padding-inline: 10px; }
+.log-table td.wrap { min-width: 110px; }
+.log-table small { font-size: var(--fs-xs); }
+@media screen and (min-width: 641px) {
+    .log-table td:nth-child(2) small, .log-table td:nth-child(7) .muted { display: block; }
+    .log-table .row-acts, .log-table th:last-child { position: sticky; inset-inline-end: 0; z-index: 1; background: var(--surface); border-inline-start: 1px solid var(--line); }
+    .log-table th:last-child { background: var(--surface-2); }
+    .log-table tbody tr:hover .row-acts { background: color-mix(in srgb, var(--accent) 8%, var(--surface)); }
+    .log-table tr.deleted .row-acts { opacity: 1; }
+}
 .empty { text-align: center; color: var(--text-3); padding: 28px 10px !important; }
 
 /* ================= صفحة الصرافة ================= */
@@ -573,6 +627,17 @@ td .btn + .btn { margin-right: 4px; }
 .profit-box .pos { color: var(--ink-pos); }
 .profit-box .neg { color: var(--ink-neg); }
 
+/* ترويسة مدمجة هنا وحدها: الخانات والربح وزر الحفظ معاً دون تمرير على 1366×768 */
+.s-exchange .page-title { gap: 12px; padding: 0 2px; margin-bottom: 12px; }
+.s-exchange .page-art { width: 60px; }
+.s-exchange .page-title .page-text { min-width: 0; }
+.s-exchange .page-title h2 { font-size: var(--fs-2xl); }
+.s-exchange .page-title .meta-chips { margin: 0; }
+.s-exchange .app-main { padding-top: 14px; }
+.ex-actions { margin-top: 4px; }
+.ex-actions .wide-text { flex: 1; min-width: 160px; }
+.ex-card .error-text:empty { min-height: 0; margin: 4px 0; }
+
 /* ================= الرسوم البيانية ================= */
 
 .chart { width: 100%; height: auto; display: block; }
@@ -594,6 +659,13 @@ td .btn + .btn { margin-right: 4px; }
 }
 .modal.wide { max-width: 1000px; }
 .modal h3 { font-size: var(--fs-xl); margin-bottom: 14px; }
+/* نافذة الفعل الحساس: شريط بلون الفعل أعلاها */
+.modal.is-danger::before, .modal.is-edit::before { content: ""; position: absolute; top: 0; inset-inline: 0; height: 8px; background: var(--f-del); }
+.modal.is-edit::before { background: var(--f-edit); }
+.modal.is-danger, .modal.is-edit { padding-top: 32px; }
+.modal.is-danger { border-color: var(--f-del); }
+.modal.is-danger h3 { color: var(--n-bad); }
+.facts { margin: 10px 0; padding: 12px 14px; border-radius: var(--r-md); background: var(--surface-2); border: 1px solid var(--line); }
 .modal .actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 18px; }
 
 /* ================= الرسائل العائمة (مثل Work_1) ================= */
@@ -602,19 +674,21 @@ td .btn + .btn { margin-right: 4px; }
     position: fixed; top: 18px; left: 50%; transform: translateX(-50%); z-index: 3000;
     display: flex; flex-direction: column; gap: 8px; align-items: center; width: min(560px, calc(100vw - 32px)); pointer-events: none;
 }
+/* الخلفية كلها بلون الحالة: نجاح أخضر، تحذير كهرماني، خطأ أحمر، معلومة أزرق */
 .toast {
-    display: flex; align-items: flex-start; gap: 12px; width: 100%; padding: 14px 18px; border-radius: var(--r-lg);
-    background: var(--ink-2); color: var(--ink-text); border: 1px solid var(--ink-line); box-shadow: var(--sh-2);
-    font-size: var(--fs-md); line-height: 1.6; pointer-events: auto; cursor: pointer; animation: rise 0.5s var(--ease);
+    display: flex; align-items: flex-start; gap: 12px; width: 100%; padding: 12px 16px; border-radius: var(--r-lg);
+    background: var(--f-info); color: #fff; box-shadow: var(--sh-2);
+    font-size: var(--fs-md); font-weight: 500; line-height: 1.6; pointer-events: auto; animation: rise 0.5s var(--ease);
 }
-.toast .toast-icon { font-size: var(--fs-2xl); line-height: 1; margin-top: 2px; flex-shrink: 0; color: var(--sand); }
-.toast.ok .toast-icon { color: var(--sand); }
-.toast.bad .toast-icon { color: var(--ink-neg); }
-.toast.warn .toast-icon { color: var(--sand); }
-.toast b { color: #fff; }
-.toast .pos { color: var(--ink-pos); }
-.toast .neg { color: var(--ink-neg); }
-.toast .muted { color: var(--ink-muted); }
+.toast.ok { background: var(--f-save); }
+.toast.bad { background: var(--f-del); }
+.toast.warn { background: var(--f-edit); color: var(--on-edit); }
+.toast .toast-icon { font-size: var(--fs-2xl); line-height: 1; margin-top: 2px; flex-shrink: 0; }
+.toast-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.toast-x { width: 32px; height: 32px; flex-shrink: 0; margin: -2px 0; border: 0; border-radius: 50%; background: rgba(0, 0, 0, 0.16); color: inherit; font-size: 18px; display: grid; place-items: center; }
+.toast-x:hover { background: rgba(0, 0, 0, 0.3); }
+.toast-x:focus-visible { outline: 2px solid currentColor; outline-offset: 1px; }
+.toast b, .toast .pos, .toast .neg, .toast .muted { color: inherit; }
 
 /* ================= متفرقات ================= */
 
@@ -668,8 +742,9 @@ summary::-webkit-details-marker { display: none; }
 .hero-chip b { font-weight: 600; }
 .hero-chip.pos b { color: var(--ink-pos); }
 .hero-chip.neg b { color: var(--ink-neg); }
-.btn.hero-cta { background: var(--sand); color: #211d18; border: 0; }
-.btn.hero-cta:hover { background: #f0dab6; color: #211d18; }
+/* عملية جديدة: لون قسم الصرافة */
+.btn.hero-cta { background: #dfa18c; color: #211d18; border: 0; }
+.btn.hero-cta:hover { background: #eab7a5; color: #211d18; }
 .hero-art .art { display: block; width: 100%; height: auto; margin-block: -10px; }
 .shares { list-style: none; display: flex; flex-wrap: wrap; justify-content: center; gap: 6px 18px; font-size: var(--fs-sm); color: var(--ink-muted); }
 .shares li { display: inline-flex; align-items: center; gap: 7px; direction: ltr; }
@@ -856,6 +931,14 @@ summary::-webkit-details-marker { display: none; }
     .top-text b { font-size: var(--fs-base); }
     /* مساحة لمس 44px للأزرار الصغيرة على الجوال مع بقاء شكلها */
     .btn.sm { min-height: 44px; }
+    .alert.has-act { flex-wrap: wrap; }
+    .alert.has-act > div { flex-basis: 100%; }
+    table[data-cards="1"] td .btn + .btn.act-danger { margin-inline-start: auto; }
+    .s-exchange .page-art { display: none; }
+    .s-exchange .ex-card { padding: 12px 14px; }
+    .s-exchange .ex-side { padding: 10px 12px; }
+    .s-exchange .page-title { margin-bottom: 8px; gap: 4px 12px; }
+    .s-exchange .page-title .page-text { flex-basis: 100%; }
     .lcard, .tabbar button { min-height: 48px; }
     .top-brand .seal { width: 34px; height: 34px; }
     .tabbar button { font-size: var(--fs-xs); }
@@ -869,13 +952,27 @@ summary::-webkit-details-marker { display: none; }
     .print-area { display: block; padding: 0; font-size: 12px; color: #000; }
     .print-area h1 { font-size: 18px; margin: 0 0 4px; color: #000; }
     .print-area .meta { color: #444; margin-bottom: 10px; font-size: 12px; }
-    .print-area .table-wrap { border: 0; overflow: visible; }
-    .print-area table { font-size: 11px; }
-    .print-area th { background: #ece8df !important; color: #000; -webkit-print-color-adjust: exact; print-color-adjust: exact; border-bottom: 2px solid #000; }
+    .print-area .table-wrap { border: 0; overflow: visible; background: none; }
+    .print-area table { font-size: 11px; border-collapse: collapse; }
+    /* الرأس يتكرر في كل صفحة، والصف لا ينقسم بين صفحتين */
+    .print-area thead { display: table-header-group; }
+    .print-area tr { break-inside: avoid; page-break-inside: avoid; }
+    .print-area tr.total { break-before: avoid; page-break-before: avoid; }
     .print-area th, .print-area td { border: 1px solid #999; padding: 4px 6px; white-space: normal; background: #fff !important; color: #000; }
+    .print-area tbody tr:last-child td { border-bottom: 1px solid #999; }
+    .print-area th { font-size: inherit; white-space: normal; background: #ece8df !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; border-bottom: 1.5px solid #000; }
+    .print-area td .num, .print-area .nowrap { white-space: nowrap; }
+    .print-area .kv { break-inside: avoid; }
     .print-area .pos { color: #0a6b3a; }
     .print-area .neg { color: #94304a; }
     .print-area .kv > div:nth-child(odd) { color: #444; }
     .print-area .sum { margin-top: 10px; }
-    @page { margin: 12mm; }
+    @page { margin: 10mm; }
+}
+/* Safari لا يطبّق الاتجاه الأفقي من الصفحة: يصغر الجدول العريض ليدخل كاملاً ولو في ورقة طولية */
+@supports (font: -apple-system-body) {
+    @media print {
+        .print-area.wide table { font-size: 7.5px; }
+        .print-area.wide th, .print-area.wide td { padding: 3px 2px; }
+    }
 }
